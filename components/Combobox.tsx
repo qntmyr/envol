@@ -13,6 +13,8 @@ type Props<T> = {
   renderOption: (option: T) => ReactNode;
   error?: string | null;
   onBlur?: () => void;
+  /** « cell » : cellule de la barre de recherche. « field » : champ classique avec libellé au-dessus. */
+  variant?: "cell" | "field";
   /** Contrôle affiché à droite du champ (ex. bouton de géolocalisation). */
   trailing?: ReactNode;
   inputRef?: React.Ref<HTMLInputElement>;
@@ -29,6 +31,7 @@ export function Combobox<T>({
   renderOption,
   error,
   onBlur,
+  variant = "cell",
   trailing,
   inputRef,
 }: Props<T>) {
@@ -64,13 +67,13 @@ export function Combobox<T>({
   };
 
   return (
-    <div className="cell combo" data-invalid={error ? true : undefined}>
-      <div className="cell-main">
+    <div className={variant === "cell" ? "cell combo" : "field combo"} data-invalid={error ? true : undefined}>
+      <div className={variant === "cell" ? "cell-main" : "field-main"}>
         <label htmlFor={id}>{label}</label>
         <input
           id={id}
           ref={inputRef}
-          className="cell-input"
+          className={variant === "cell" ? "cell-input" : "input"}
           type="text"
           role="combobox"
           autoComplete="off"

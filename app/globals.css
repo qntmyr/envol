@@ -225,7 +225,7 @@ a {
 
 /* Barre de recherche */
 .search-placeholder {
-  min-height: 148px;
+  min-height: 316px;
 }
 
 .search-bar {
@@ -329,7 +329,6 @@ select.input option {
   padding: var(--s-3) var(--s-6);
   background: var(--surface-sunken);
   border-top: 1px solid var(--border);
-  border-radius: 0 0 var(--radius) var(--radius);
 }
 
 .option {
@@ -361,6 +360,180 @@ select.input option {
 select.input {
   background-position: right 12px center;
   padding-right: var(--s-8);
+}
+
+/* Aéroports comparés : deux listes modifiables, 5 au plus chacune */
+.search-airports {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-6) var(--s-8);
+  padding: var(--s-4) var(--s-6) var(--s-6);
+  border-top: 1px solid var(--border);
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.picker-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+  min-height: 24px;
+}
+
+.picker-title {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.picker-count {
+  font-size: 0.875rem;
+  color: var(--text-meta);
+}
+
+.link-button {
+  margin-left: auto;
+  padding: 0;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.picker-hint,
+.picker-full,
+.picker-note {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.picker-hint {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.picker-full {
+  min-height: 72px; /* même place que le champ d'ajout qu'il remplace */
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: var(--s-3);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chips li {
+  animation: fade var(--motion-150) ease-out both;
+}
+
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 36px;
+  padding: 0 var(--s-2) 0 var(--s-3);
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-150) ease,
+    transform var(--motion-100) ease-out;
+}
+
+/* Zone de toucher de 44 px autour d'une pastille de 36 px */
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.chip:active {
+  transform: scale(0.98);
+}
+
+.chip-city {
+  color: var(--text-secondary);
+}
+
+.chip-distance {
+  font-size: 0.75rem;
+  color: var(--text-meta);
+}
+
+.chip svg {
+  color: var(--text-meta);
+}
+
+.field {
+  position: relative;
+  min-width: 0;
+}
+
+.field-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.field-main label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.field .input {
+  width: 100%;
+  max-width: 320px;
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.field .input::placeholder {
+  color: var(--text-meta);
+}
+
+.field .input:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -1px;
+}
+
+.field .combo-list {
+  left: 0;
+  right: auto;
+  width: min(100%, 420px);
+}
+
+.option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.picker .field-error {
+  padding: 0;
 }
 
 /* Suggestions */
@@ -583,6 +756,9 @@ select.input {
   }
   .icon-button:hover {
     background: rgba(var(--accent-rgb), 0.1);
+  }
+  .chip:hover {
+    border-color: var(--text-secondary);
   }
   .tooltip-wrap:hover .tooltip {
     opacity: 1;
@@ -1243,6 +1419,15 @@ th {
   .search-submit {
     margin: var(--s-3) var(--s-4);
     min-height: 48px;
+  }
+
+  .search-airports {
+    grid-template-columns: 1fr;
+    padding: var(--s-4);
+  }
+
+  .field .input {
+    max-width: none;
   }
 
   .search-options {

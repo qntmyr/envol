@@ -48,6 +48,11 @@ Pour brancher un autre fournisseur, implémentez `PriceProvider`
 - **Arrivées** : les 5 aéroports les mieux desservis du pays, moins s'il en a
   moins (les pistes très secondaires sont écartées).
 
+Ces listes sont affichées sous la barre de recherche et se modifient : on
+retire un aéroport d'un clic, on en ajoute un par son code ou sa ville, dans la
+limite de 5 de chaque côté. « Rétablir la sélection automatique » annule les
+modifications.
+
 ## Comment sont calculées les moyennes
 
 Grille complète : moyenne simple de la ligne (départ) ou de la colonne

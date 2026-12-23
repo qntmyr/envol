@@ -1,4 +1,4 @@
-import { hasCountry } from "@/lib/airports";
+import { getAirport, hasCountry, MAX_AIRPORTS } from "@/lib/airports";
 import { runComparison } from "@/lib/compare";
 import type { ApiError, CompareEvent, CompareRequest } from "@/lib/types";
 
@@ -13,7 +13,19 @@ function parse(body: unknown): CompareRequest | null {
   if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
   if (trip !== "rt" && trip !== "ow") return null;
   if (typeof radiusKm !== "number" || !RADII.includes(radiusKm)) return null;
-  return { lat, lon, country, month, trip, radiusKm };
+  const { origins: rawOrigins, destinations: rawDestinations } = body as Record<string, unknown>;
+  const origins = parseCodes(rawOrigins);
+  const destinations = parseCodes(rawDestinations);
+  if (origins === null || destinations === null) return null;
+  return { lat, lon, country, month, trip, radiusKm, origins, destinations };
+}
+
+/** undefined si absent, null si invalide : 1 à 5 codes d'aéroports connus, sans doublon. */
+function parseCodes(value: unknown): string[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_AIRPORTS) return null;
+  if (new Set(value).size !== value.length) return null;
+  return value.every((code) => typeof code === "string" && getAirport(code)) ? (value as string[]) : null;
 }
 
 /** Répond par un flux : une ligne JSON par événement (plan, prix, fin ou erreur). */

@@ -28,6 +28,9 @@ export type CompareRequest = {
   month: string;
   trip: TripType;
   radiusKm: number;
+  /** Codes des aéroports choisis (5 au plus de chaque côté). Absents : sélection automatique. */
+  origins?: string[];
+  destinations?: string[];
 };
 
 /** Ce qui est connu avant le premier prix : quels aéroports vont être comparés. */

@@ -3,8 +3,18 @@
 import { ArrowRight, LoaderCircle, LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { capitalize, countryName, formatMonth, upcomingMonths } from "@/lib/format";
+import { distanceKm } from "@/lib/geo";
 import { normalize } from "@/lib/text";
-import type { ApiError, CompareEvent, ComparePlan, PlaceResult, Quote, TripType } from "@/lib/types";
+import type {
+  AirportInfo,
+  ApiError,
+  CompareEvent,
+  ComparePlan,
+  PlaceResult,
+  Quote,
+  TripType,
+} from "@/lib/types";
+import { AirportPicker, MAX_AIRPORTS } from "./AirportPicker";
 import { Combobox } from "./Combobox";
 import { EmptyState, ErrorState, Results, ResultsSkeleton } from "./Results";
 import { Tooltip } from "./Tooltip";
@@ -18,6 +28,21 @@ type Draft = {
   month: string;
   trip: TripType;
   radiusKm: number;
+  /** Aéroports comparés, et s'ils ont été modifiés à la main. */
+  departures: AirportInfo[];
+  departuresCustom: boolean;
+  arrivals: AirportInfo[];
+  arrivalsCustom: boolean;
+};
+
+type RunParams = {
+  place: Place;
+  country: Country;
+  month: string;
+  trip: TripType;
+  radiusKm: number;
+  origins: AirportInfo[];
+  destinations: AirportInfo[];
 };
 
 export type SearchContext = { placeLabel: string; countryLabel: string };
@@ -37,7 +62,7 @@ type Search =
     }
   | { status: "error"; message: string; details: string };
 
-const STORAGE_KEY = "envol:recherche:v1";
+const STORAGE_KEY = "envol:recherche:v2";
 const RADII = [100, 200, 300, 500];
 const DEFAULT_RADIUS = 300;
 const EXAMPLE: { place: Place; country: string } = {
@@ -54,7 +79,13 @@ function loadDraft(months: string[]): Draft {
     month: months[1],
     trip: "rt",
     radiusKm: DEFAULT_RADIUS,
+    departures: [],
+    departuresCustom: false,
+    arrivals: [],
+    arrivalsCustom: false,
   };
+  const list = (value: unknown): AirportInfo[] =>
+    Array.isArray(value) ? (value as AirportInfo[]).slice(0, MAX_AIRPORTS) : [];
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<Draft> | null;
     if (!saved) return fallback;
@@ -64,6 +95,10 @@ function loadDraft(months: string[]): Draft {
       month: saved.month && months.includes(saved.month) ? saved.month : fallback.month,
       trip: saved.trip === "ow" ? "ow" : "rt",
       radiusKm: RADII.includes(saved.radiusKm ?? 0) ? saved.radiusKm! : DEFAULT_RADIUS,
+      departures: saved.place ? list(saved.departures) : [],
+      departuresCustom: Boolean(saved.place && saved.departuresCustom),
+      arrivals: saved.country ? list(saved.arrivals) : [],
+      arrivalsCustom: Boolean(saved.country && saved.arrivalsCustom),
     };
   } catch {
     return fallback;
@@ -113,6 +148,22 @@ export default function Comparator({ countries: countryCodes }: { countries: str
   const [radiusKm, setRadiusKm] = useState(initial.radiusKm);
   const [search, setSearch] = useState<Search>({ status: "idle" });
 
+  // Aéroports comparés. Les refs donnent la liste à jour aux actions asynchrones.
+  const [departures, setDepartures] = useState(initial.departures);
+  const [departuresCustom, setDeparturesCustom] = useState(initial.departuresCustom);
+  const [departuresError, setDeparturesError] = useState<string | null>(null);
+  const [radiusExpanded, setRadiusExpanded] = useState(false);
+  const [arrivals, setArrivals] = useState(initial.arrivals);
+  const [arrivalsCustom, setArrivalsCustom] = useState(initial.arrivalsCustom);
+  const [arrivalsError, setArrivalsError] = useState<string | null>(null);
+  const departuresRef = useRef(initial.departures);
+  const arrivalsRef = useRef(initial.arrivals);
+  const departuresPending = useRef<Promise<void> | null>(null);
+  const arrivalsPending = useRef<Promise<void> | null>(null);
+  // Numéro de la dernière demande de suggestions : une réponse plus ancienne est ignorée.
+  const departuresRequest = useRef(0);
+  const arrivalsRequest = useRef(0);
+
   const placeInput = useRef<HTMLInputElement>(null);
   const countryInput = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLElement>(null);
@@ -120,13 +171,23 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
   // Brouillon conservé entre deux visites.
   useEffect(() => {
-    const draft: Draft = { place, country: country?.code ?? null, month, trip, radiusKm };
+    const draft: Draft = {
+      place,
+      country: country?.code ?? null,
+      month,
+      trip,
+      radiusKm,
+      departures,
+      departuresCustom,
+      arrivals,
+      arrivalsCustom,
+    };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
     } catch {
       // Stockage indisponible (navigation privée) : on continue sans brouillon.
     }
-  }, [place, country, month, trip, radiusKm]);
+  }, [place, country, month, trip, radiusKm, departures, departuresCustom, arrivals, arrivalsCustom]);
 
   // Suggestions de villes pendant la saisie.
   useEffect(() => {
@@ -158,12 +219,62 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     return [...starts, ...contains];
   }, [countries, countryText, country]);
 
+  const applyDepartures = (list: AirportInfo[], custom: boolean) => {
+    departuresRef.current = list;
+    setDepartures(list);
+    setDeparturesCustom(custom);
+    setDeparturesError(null);
+  };
+
+  const applyArrivals = (list: AirportInfo[], custom: boolean) => {
+    arrivalsRef.current = list;
+    setArrivals(list);
+    setArrivalsCustom(custom);
+    setArrivalsError(null);
+  };
+
+  /** Propose les aéroports de départ autour du lieu (remplace la liste en cours). */
+  const suggestDepartures = (at: PlaceResult, radius: number) => {
+    const request = ++departuresRequest.current;
+    const pending = (async () => {
+      try {
+        const response = await fetch(`/api/airports?near=${at.lat},${at.lon}&radius=${radius}`);
+        const body = (await response.json()) as { airports: AirportInfo[]; expanded: boolean };
+        if (departuresRequest.current !== request) return;
+        applyDepartures(body.airports, false);
+        setRadiusExpanded(body.expanded);
+      } catch {
+        // Réseau coupé : la liste reste telle quelle, la validation signalera si elle est vide.
+      }
+    })();
+    departuresPending.current = pending;
+    return pending;
+  };
+
+  /** Propose les aéroports d'arrivée du pays (remplace la liste en cours). */
+  const suggestArrivals = (code: string) => {
+    const request = ++arrivalsRequest.current;
+    const pending = (async () => {
+      try {
+        const response = await fetch(`/api/airports?country=${code}`);
+        const body = (await response.json()) as { airports: AirportInfo[] };
+        if (arrivalsRequest.current !== request) return;
+        applyArrivals(body.airports, false);
+      } catch {
+        // Idem : la validation signalera une liste vide.
+      }
+    })();
+    arrivalsPending.current = pending;
+    return pending;
+  };
+
   const selectPlace = (result: PlaceResult, label = placeLabel(result)) => {
     const selected = { ...result, label };
     setPlace(selected);
     setPlaceText(label);
     setPlaceOptions([]);
     setPlaceError(null);
+    void suggestDepartures(selected, radiusKm);
     return selected;
   };
 
@@ -171,7 +282,20 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     setCountry(selected);
     setCountryText(selected.name);
     setCountryError(null);
+    void suggestArrivals(selected.code);
   };
+
+  // Brouillon d'une version précédente, sans listes : on les propose à l'ouverture.
+  useEffect(() => {
+    if (initial.place && initial.departures.length === 0 && !initial.departuresCustom) {
+      void suggestDepartures(initial.place, initial.radiusKm);
+    }
+    if (initial.country && initial.arrivals.length === 0 && !initial.arrivalsCustom) {
+      void suggestArrivals(initial.country);
+    }
+    // Une seule fois, à l'ouverture.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const locate = () => {
     if (!("geolocation" in navigator)) {
@@ -205,7 +329,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     );
   };
 
-  async function run(params: { place: Place; country: Country; month: string; trip: TripType; radiusKm: number }) {
+  async function run(params: RunParams) {
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -254,6 +378,8 @@ export default function Comparator({ countries: countryCodes }: { countries: str
           month: params.month,
           trip: params.trip,
           radiusKm: params.radiusKm,
+          origins: params.origins.map((airport) => airport.iata),
+          destinations: params.destinations.map((airport) => airport.iata),
         }),
       });
       if (!response.ok || !response.body) {
@@ -326,24 +452,63 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     const resolvedPlace = await resolvePlace();
     if (!resolvedPlace) placeInput.current?.focus();
     else if (!resolvedCountry) countryInput.current?.focus();
-    if (resolvedPlace && resolvedCountry) {
-      run({ place: resolvedPlace, country: resolvedCountry, month, trip, radiusKm });
-    }
+    if (!resolvedPlace || !resolvedCountry) return;
+
+    // Les aéroports proposés peuvent encore être en route si le lieu vient d'être choisi.
+    await Promise.all([departuresPending.current, arrivalsPending.current]);
+    const origins = departuresRef.current;
+    const destinations = arrivalsRef.current;
+    if (origins.length === 0) setDeparturesError("Ajoutez au moins un aéroport de départ pour comparer.");
+    if (destinations.length === 0) setArrivalsError("Ajoutez au moins un aéroport d'arrivée pour comparer.");
+    if (origins.length === 0 || destinations.length === 0) return;
+
+    run({ place: resolvedPlace, country: resolvedCountry, month, trip, radiusKm, origins, destinations });
   };
 
   const rerun = (changes: { month?: string; trip?: TripType } = {}) => {
     if (!place || !country) return;
     if (changes.month) setMonth(changes.month);
     if (changes.trip) setTrip(changes.trip);
-    run({ place, country, month, trip, radiusKm, ...changes });
+    run({
+      place,
+      country,
+      month,
+      trip,
+      radiusKm,
+      origins: departuresRef.current,
+      destinations: arrivalsRef.current,
+      ...changes,
+    });
   };
 
-  const runExample = () => {
+  const runExample = async () => {
     const exampleCountry = countryByCode.get(EXAMPLE.country);
     if (!exampleCountry) return;
     selectPlace(EXAMPLE.place, EXAMPLE.place.label);
     selectCountry(exampleCountry);
-    run({ place: EXAMPLE.place, country: exampleCountry, month, trip, radiusKm });
+    await Promise.all([departuresPending.current, arrivalsPending.current]);
+    run({
+      place: EXAMPLE.place,
+      country: exampleCountry,
+      month,
+      trip,
+      radiusKm,
+      origins: departuresRef.current,
+      destinations: arrivalsRef.current,
+    });
+  };
+
+  const addDeparture = (airport: AirportInfo) => {
+    if (!place || departuresRef.current.length >= MAX_AIRPORTS) return;
+    departuresRequest.current++;
+    const km = Math.round(distanceKm(place.lat, place.lon, airport.lat, airport.lon));
+    applyDepartures([...departuresRef.current, { ...airport, distanceKm: km }], true);
+  };
+
+  const addArrival = (airport: AirportInfo) => {
+    if (arrivalsRef.current.length >= MAX_AIRPORTS) return;
+    arrivalsRequest.current++;
+    applyArrivals([...arrivalsRef.current, airport], true);
   };
 
   const nextMonth = months[months.indexOf(month) + 1];
@@ -372,6 +537,11 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               setPlace(null);
               setPlaceError(null);
               if (text.trim().length < 2) setPlaceOptions([]);
+              // Sans lieu, plus d'aéroports de départ proposés.
+              departuresRequest.current++;
+              departuresPending.current = null;
+              applyDepartures([], false);
+              setRadiusExpanded(false);
             }}
             onSelect={(option) => selectPlace(option)}
             onBlur={() => {
@@ -400,6 +570,9 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               setCountryText(text);
               setCountry(null);
               setCountryError(null);
+              arrivalsRequest.current++;
+              arrivalsPending.current = null;
+              applyArrivals([], false);
             }}
             onSelect={selectCountry}
             onBlur={() => {
@@ -457,7 +630,12 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               id="radius"
               className="input"
               value={radiusKm}
-              onChange={(e) => setRadiusKm(Number(e.target.value))}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                setRadiusKm(value);
+                // Une liste modifiée à la main n'est pas écrasée par un changement de rayon.
+                if (place && !departuresCustom) void suggestDepartures(place, value);
+              }}
             >
               {RADII.map((value) => (
                 <option key={value} value={value}>
@@ -466,6 +644,55 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               ))}
             </select>
           </div>
+        </div>
+
+        <div className="search-airports">
+          <AirportPicker
+            side="de départ"
+            airports={departures}
+            custom={departuresCustom}
+            ready={Boolean(place)}
+            emptyHint={
+              place
+                ? "Aucun aéroport dans la liste. Ajoutez-en un ci-dessous."
+                : "Choisissez un lieu de départ : les aéroports proches apparaîtront ici."
+            }
+            note={
+              radiusExpanded && !departuresCustom
+                ? `Aucun aéroport desservi à moins de ${radiusKm} km : les plus proches sont proposés.`
+                : null
+            }
+            error={departuresError}
+            showDistance
+            onAdd={addDeparture}
+            onRemove={(iata) =>
+              applyDepartures(
+                departuresRef.current.filter((airport) => airport.iata !== iata),
+                true,
+              )
+            }
+            onReset={place ? () => void suggestDepartures(place, radiusKm) : undefined}
+          />
+          <AirportPicker
+            side="d'arrivée"
+            airports={arrivals}
+            custom={arrivalsCustom}
+            ready={Boolean(country)}
+            emptyHint={
+              country
+                ? "Aucun aéroport dans la liste. Ajoutez-en un ci-dessous."
+                : "Choisissez un pays d'arrivée : ses principaux aéroports apparaîtront ici."
+            }
+            error={arrivalsError}
+            onAdd={addArrival}
+            onRemove={(iata) =>
+              applyArrivals(
+                arrivalsRef.current.filter((airport) => airport.iata !== iata),
+                true,
+              )
+            }
+            onReset={country ? () => void suggestArrivals(country.code) : undefined}
+          />
         </div>
       </form>
 

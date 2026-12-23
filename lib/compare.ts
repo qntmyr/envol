@@ -1,10 +1,16 @@
-import { arrivalAirports, departureAirports } from "./airports";
+import { arrivalAirports, departureAirports, getAirport, withDistance } from "./airports";
 import { getProvider } from "./providers";
 import { ProviderError } from "./providers/types";
-import type { CompareEvent, CompareRequest } from "./types";
+import type { AirportInfo, CompareEvent, CompareRequest } from "./types";
 
 const CURRENCY = "EUR";
 const CONCURRENCY = 6;
+
+const pick = (codes: string[]): AirportInfo[] =>
+  codes.flatMap((code) => {
+    const airport = getAirport(code);
+    return airport ? [airport] : [];
+  });
 
 /**
  * Compare chaque départ avec chaque arrivée et signale les prix un par un, dès
@@ -15,8 +21,12 @@ export async function runComparison(
   emit: (event: CompareEvent) => void,
 ): Promise<void> {
   const provider = getProvider();
-  const { airports: origins, expanded } = departureAirports(request.lat, request.lon, request.radiusKm);
-  const destinations = arrivalAirports(request.country);
+  const automatic = departureAirports(request.lat, request.lon, request.radiusKm);
+  const origins = request.origins
+    ? pick(request.origins).map((airport) => withDistance(airport, request.lat, request.lon))
+    : automatic.airports;
+  const expanded = request.origins ? false : automatic.expanded;
+  const destinations = request.destinations ? pick(request.destinations) : arrivalAirports(request.country);
 
   emit({
     type: "plan",

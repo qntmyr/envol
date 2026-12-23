@@ -26,6 +26,17 @@ export function formatDates(quote: Quote): string {
     : formatDate(quote.departDate);
 }
 
+const dayMonth = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", timeZone: "UTC" });
+
+/** « du 20 au 26 mars », « du 28 mars au 4 avril » ou « le 20 mars » pour un aller simple. */
+export function formatStay(quote: Quote): string {
+  const text = (iso: string) => dayMonth.format(new Date(`${iso}T00:00:00Z`)).replace(/^1 /, "1er ");
+  if (!quote.returnDate) return `le ${text(quote.departDate)}`;
+  const sameMonth = quote.departDate.slice(0, 7) === quote.returnDate.slice(0, 7);
+  const from = sameMonth ? text(quote.departDate).split(" ")[0] : text(quote.departDate);
+  return `du ${from} au ${text(quote.returnDate)}`;
+}
+
 export function formatTransfers(transfers: number | undefined): string {
   if (transfers === undefined) return "—";
   if (transfers === 0) return "Direct";

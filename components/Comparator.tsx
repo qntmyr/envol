@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, LoaderCircle, LocateFixed } from "lucide-react";
+import { LoaderCircle, LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { capitalize, countryName, formatMonth, upcomingMonths } from "@/lib/format";
 import { distanceKm } from "@/lib/geo";
@@ -45,7 +45,7 @@ type RunParams = {
   destinations: AirportInfo[];
 };
 
-export type SearchContext = { placeLabel: string; countryLabel: string };
+export type SearchContext = { placeName: string; countryLabel: string };
 
 /** undefined = prix pas encore reçu, null = aucun prix pour la liaison. */
 export type QuoteGrid = (Quote | null | undefined)[][];
@@ -333,7 +333,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    const context: SearchContext = { placeLabel: params.place.label, countryLabel: params.country.name };
+    const context: SearchContext = { placeName: params.place.name, countryLabel: params.country.name };
     setSearch({ status: "connecting" });
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     resultsRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
@@ -597,7 +597,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
           </div>
           <button type="submit" className="button primary search-submit" aria-busy={busy}>
             <span>Comparer les prix</span>
-            {busy ? <LoaderCircle className="spin" size={18} aria-hidden /> : <ArrowRight size={18} aria-hidden />}
+            {busy && <LoaderCircle className="spin" size={18} aria-hidden />}
           </button>
         </div>
 
@@ -648,6 +648,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
         <div className="search-airports">
           <AirportPicker
+            tone="departure"
             side="de départ"
             airports={departures}
             custom={departuresCustom}
@@ -674,6 +675,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
             onReset={place ? () => void suggestDepartures(place, radiusKm) : undefined}
           />
           <AirportPicker
+            tone="arrival"
             side="d'arrivée"
             airports={arrivals}
             custom={arrivalsCustom}

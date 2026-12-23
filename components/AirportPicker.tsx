@@ -8,6 +8,8 @@ import { Combobox } from "./Combobox";
 export const MAX_AIRPORTS = 5;
 
 type Props = {
+  /** Couleur du côté : bleu ciel pour les départs, vert sauge pour les arrivées. */
+  tone: "departure" | "arrival";
   /** « de départ » ou « d'arrivée » : complète les libellés. */
   side: string;
   airports: AirportInfo[];
@@ -28,6 +30,7 @@ type Props = {
 
 /** Liste modifiable des aéroports comparés d'un côté du trajet (5 au plus). */
 export function AirportPicker({
+  tone,
   side,
   airports,
   custom,
@@ -69,7 +72,7 @@ export function AirportPicker({
   const available = text.trim().length < 2 ? [] : options.filter((option) => !chosen.has(option.iata));
 
   return (
-    <div className="picker">
+    <div className="picker" data-tone={tone}>
       <div className="picker-head">
         <span className="picker-title">Aéroports {side}</span>
         <span className="picker-count">

@@ -11,6 +11,9 @@ affiche :
 
 Les prix arrivent un par un : la grille se remplit au fil de la recherche.
 
+Le style (papier quadrillé, aplats de couleur, annotations manuscrites) et ses
+règles sont décrits dans `.ux-profile.md`.
+
 ## Lancer le site
 
 ```bash

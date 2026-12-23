@@ -30,7 +30,8 @@ export type CompareRequest = {
   radiusKm: number;
 };
 
-export type CompareResponse = {
+/** Ce qui est connu avant le premier prix : quels aéroports vont être comparés. */
+export type ComparePlan = {
   provider: { id: string; label: string; demo: boolean };
   currency: string;
   month: string;
@@ -41,11 +42,15 @@ export type CompareResponse = {
   radiusExpanded: boolean;
   origins: AirportInfo[];
   destinations: AirportInfo[];
-  /** quotes[i][j] : départ i → arrivée j. null = aucun prix trouvé. */
-  quotes: (Quote | null)[][];
-  /** Nombre de liaisons dont la recherche a échoué (erreur réseau ou fournisseur). */
-  failedRoutes: number;
 };
+
+/** Une ligne du flux renvoyé par /api/compare (JSON, une ligne par événement). */
+export type CompareEvent =
+  | ({ type: "plan" } & ComparePlan)
+  /** Prix de la liaison départ `row` → arrivée `col`. null = aucun prix trouvé. */
+  | { type: "quote"; row: number; col: number; quote: Quote | null }
+  | { type: "done"; failedRoutes: number }
+  | { type: "error"; code: string; message: string };
 
 export type PlaceResult = {
   name: string;

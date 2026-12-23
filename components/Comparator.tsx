@@ -1,12 +1,13 @@
 "use client";
 
-import { LoaderCircle, LocateFixed } from "lucide-react";
+import { ArrowRight, LoaderCircle, LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { capitalize, countryName, formatMonth, upcomingMonths } from "@/lib/format";
 import { normalize } from "@/lib/text";
-import type { ApiError, CompareResponse, PlaceResult, TripType } from "@/lib/types";
+import type { ApiError, CompareEvent, ComparePlan, PlaceResult, Quote, TripType } from "@/lib/types";
 import { Combobox } from "./Combobox";
 import { EmptyState, ErrorState, Results, ResultsSkeleton } from "./Results";
+import { Tooltip } from "./Tooltip";
 
 type Country = { code: string; name: string; key: string };
 type Place = PlaceResult & { label: string };
@@ -21,10 +22,19 @@ type Draft = {
 
 export type SearchContext = { placeLabel: string; countryLabel: string };
 
+/** undefined = prix pas encore reçu, null = aucun prix pour la liaison. */
+export type QuoteGrid = (Quote | null | undefined)[][];
+
 type Search =
   | { status: "idle" }
-  | { status: "loading" }
-  | { status: "done"; data: CompareResponse; context: SearchContext }
+  | { status: "connecting" }
+  | {
+      status: "running" | "done";
+      plan: ComparePlan;
+      quotes: QuoteGrid;
+      received: number;
+      context: SearchContext;
+    }
   | { status: "error"; message: string; details: string };
 
 const STORAGE_KEY = "envol:recherche:v1";
@@ -199,9 +209,38 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    setSearch({ status: "loading" });
+    const context: SearchContext = { placeLabel: params.place.label, countryLabel: params.country.name };
+    setSearch({ status: "connecting" });
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     resultsRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
+
+    const fail = (code: string | undefined, details: string) =>
+      setSearch({ status: "error", message: errorMessage(code), details });
+
+    // Chaque ligne du flux met à jour l'écran : le plan d'abord, puis un prix à la fois.
+    const apply = (event: CompareEvent) => {
+      if (event.type === "plan") {
+        const plan: ComparePlan = event;
+        setSearch({
+          status: "running",
+          plan,
+          quotes: plan.origins.map(() => plan.destinations.map(() => undefined)),
+          received: 0,
+          context,
+        });
+      } else if (event.type === "quote") {
+        setSearch((current) => {
+          if (current.status !== "running") return current;
+          const quotes = current.quotes.map((row) => [...row]);
+          quotes[event.row][event.col] = event.quote;
+          return { ...current, quotes, received: current.received + 1 };
+        });
+      } else if (event.type === "done") {
+        setSearch((current) => (current.status === "running" ? { ...current, status: "done" } : current));
+      } else {
+        fail(event.code, `${event.code} · ${event.message}`);
+      }
+    };
 
     try {
       const response = await fetch("/api/compare", {
@@ -217,24 +256,33 @@ export default function Comparator({ countries: countryCodes }: { countries: str
           radiusKm: params.radiusKm,
         }),
       });
-      const body = (await response.json()) as CompareResponse | ApiError;
-      if (!response.ok || "error" in body) {
-        const error = "error" in body ? body.error : undefined;
-        setSearch({
-          status: "error",
-          message: errorMessage(error?.code),
-          details: `HTTP ${response.status} · ${error?.code ?? "inconnu"} · ${error?.details ?? error?.message ?? ""}`,
-        });
+      if (!response.ok || !response.body) {
+        const body = (await response.json().catch(() => null)) as ApiError | null;
+        fail(body?.error.code, `HTTP ${response.status} · ${body?.error.code ?? "inconnu"} · ${body?.error.message ?? ""}`);
         return;
       }
-      setSearch({
-        status: "done",
-        data: body,
-        context: { placeLabel: params.place.label, countryLabel: params.country.name },
-      });
+
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.trim()) apply(JSON.parse(line) as CompareEvent);
+        }
+      }
+      // Flux coupé avant la fin : on le dit plutôt que de laisser des cases en attente.
+      setSearch((current) =>
+        current.status === "running" || current.status === "connecting"
+          ? { status: "error", message: errorMessage(undefined), details: "Flux interrompu avant la fin" }
+          : current,
+      );
     } catch (error) {
       if (controller.signal.aborted) return;
-      setSearch({ status: "error", message: errorMessage(undefined), details: String(error) });
+      fail(undefined, String(error));
     }
   }
 
@@ -300,10 +348,12 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
   const nextMonth = months[months.indexOf(month) + 1];
 
+  const busy = search.status === "connecting" || search.status === "running";
+
   return (
     <>
-      <form className="card params" onSubmit={onSubmit} noValidate>
-        <div className="params-main">
+      <form className="card search" onSubmit={onSubmit} noValidate>
+        <div className="search-bar">
           <Combobox
             label="Lieu de départ"
             placeholder="Lyon"
@@ -331,15 +381,11 @@ export default function Comparator({ countries: countryCodes }: { countries: str
             }}
             error={placeError}
             trailing={
-              <button
-                type="button"
-                className="icon-button"
-                onClick={locate}
-                title="Utiliser ma position"
-                aria-label="Utiliser ma position"
-              >
-                {locating ? <LoaderCircle className="spin" size={18} /> : <LocateFixed size={18} />}
-              </button>
+              <Tooltip label="Utiliser ma position">
+                <button type="button" className="icon-button" onClick={locate} aria-label="Utiliser ma position">
+                  {locating ? <LoaderCircle className="spin" size={18} /> : <LocateFixed size={18} />}
+                </button>
+              </Tooltip>
             }
           />
           <Combobox
@@ -364,23 +410,30 @@ export default function Comparator({ countries: countryCodes }: { countries: str
             }}
             error={countryError}
           />
+          <div className="cell">
+            <div className="cell-main">
+              <label htmlFor="month">Mois de départ</label>
+              <select id="month" className="cell-input" value={month} onChange={(e) => setMonth(e.target.value)}>
+                {months.map((value) => (
+                  <option key={value} value={value}>
+                    {capitalize(formatMonth(value))}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <button type="submit" className="button primary search-submit" aria-busy={busy}>
+            <span>Comparer les prix</span>
+            {busy ? <LoaderCircle className="spin" size={18} aria-hidden /> : <ArrowRight size={18} aria-hidden />}
+          </button>
         </div>
 
-        <div className="params-options">
-          <div className="field">
-            <label htmlFor="month">Mois de départ</label>
-            <select id="month" className="input" value={month} onChange={(e) => setMonth(e.target.value)}>
-              {months.map((value) => (
-                <option key={value} value={value}>
-                  {capitalize(formatMonth(value))}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <fieldset className="field">
-            <legend>Type de trajet</legend>
-            <div className="segmented">
+        <div className="search-options">
+          <div className="option" role="radiogroup" aria-labelledby="trip-label">
+            <span id="trip-label" className="option-label">
+              Type de trajet
+            </span>
+            <div className="segmented" data-value={trip}>
               {(["rt", "ow"] as const).map((value) => (
                 <label key={value} className="segment">
                   <input
@@ -394,10 +447,12 @@ export default function Comparator({ countries: countryCodes }: { countries: str
                 </label>
               ))}
             </div>
-          </fieldset>
+          </div>
 
-          <div className="field">
-            <label htmlFor="radius">Distance max. jusqu&apos;à l&apos;aéroport</label>
+          <div className="option">
+            <label htmlFor="radius" className="option-label">
+              Distance max. jusqu&apos;à l&apos;aéroport
+            </label>
             <select
               id="radius"
               className="input"
@@ -411,26 +466,24 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               ))}
             </select>
           </div>
-
-          <button type="submit" className="button primary" aria-busy={search.status === "loading"}>
-            {search.status === "loading" && <LoaderCircle className="spin" size={18} />}
-            Comparer les prix
-          </button>
         </div>
       </form>
 
-      <section ref={resultsRef} className="results" aria-live="polite">
+      <section ref={resultsRef} id="resultats" className="results" aria-live="polite" aria-busy={busy}>
         {search.status === "idle" && <EmptyState onRunExample={runExample} />}
-        {search.status === "loading" && <ResultsSkeleton />}
+        {search.status === "connecting" && <ResultsSkeleton />}
         {search.status === "error" && (
           <ErrorState message={search.message} details={search.details} onRetry={() => rerun()} />
         )}
-        {search.status === "done" && (
+        {(search.status === "running" || search.status === "done") && (
           <Results
-            data={search.data}
+            plan={search.plan}
+            quotes={search.quotes}
+            received={search.received}
+            pending={search.status === "running"}
             context={search.context}
             onTryNextMonth={nextMonth ? () => rerun({ month: nextMonth }) : undefined}
-            onTryOneWay={search.data.trip === "rt" ? () => rerun({ trip: "ow" }) : undefined}
+            onTryOneWay={search.plan.trip === "rt" ? () => rerun({ trip: "ow" }) : undefined}
           />
         )}
       </section>

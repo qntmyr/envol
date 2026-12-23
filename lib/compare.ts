@@ -1,62 +1,25 @@
 import { arrivalAirports, departureAirports } from "./airports";
 import { getProvider } from "./providers";
 import { ProviderError } from "./providers/types";
-import type { CompareRequest, CompareResponse, Quote } from "./types";
+import type { CompareEvent, CompareRequest } from "./types";
 
 const CURRENCY = "EUR";
 const CONCURRENCY = 6;
 
-/** Exécute les tâches avec au plus `limit` requêtes simultanées. */
-async function runPool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
-  const results = new Array<T>(tasks.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < tasks.length) {
-      const index = next++;
-      results[index] = await tasks[index]();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
-  return results;
-}
-
-export async function compare(request: CompareRequest): Promise<CompareResponse> {
+/**
+ * Compare chaque départ avec chaque arrivée et signale les prix un par un, dès
+ * qu'ils sont connus, pour que la grille se remplisse au fil de la recherche.
+ */
+export async function runComparison(
+  request: CompareRequest,
+  emit: (event: CompareEvent) => void,
+): Promise<void> {
   const provider = getProvider();
   const { airports: origins, expanded } = departureAirports(request.lat, request.lon, request.radiusKm);
   const destinations = arrivalAirports(request.country);
 
-  let failedRoutes = 0;
-  let fatal: ProviderError | null = null;
-
-  const tasks = origins.flatMap((origin) =>
-    destinations.map((destination) => async (): Promise<Quote | null> => {
-      if (origin.iata === destination.iata || fatal) return null;
-      try {
-        return await provider.getQuote({
-          origin,
-          destination,
-          month: request.month,
-          trip: request.trip,
-          currency: CURRENCY,
-        });
-      } catch (error) {
-        // Une clé refusée ou un quota dépassé touche toutes les liaisons : inutile de continuer.
-        if (error instanceof ProviderError && error.code !== "unavailable") fatal = error;
-        failedRoutes++;
-        return null;
-      }
-    }),
-  );
-
-  const flat = await runPool(tasks, CONCURRENCY);
-  if (fatal) throw fatal;
-  if (tasks.length > 0 && failedRoutes === tasks.length) {
-    throw new ProviderError("unavailable", "Aucune liaison n'a pu être interrogée.");
-  }
-
-  const quotes = origins.map((_, i) => flat.slice(i * destinations.length, (i + 1) * destinations.length));
-
-  return {
+  emit({
+    type: "plan",
     provider: { id: provider.id, label: provider.label, demo: provider.demo },
     currency: CURRENCY,
     month: request.month,
@@ -66,7 +29,52 @@ export async function compare(request: CompareRequest): Promise<CompareResponse>
     radiusExpanded: expanded,
     origins,
     destinations,
-    quotes,
-    failedRoutes,
+  });
+
+  const routes = origins.flatMap((origin, row) =>
+    destinations.map((destination, col) => ({ origin, destination, row, col })),
+  );
+  let failedRoutes = 0;
+  let fatal: ProviderError | null = null;
+  let next = 0;
+
+  const worker = async () => {
+    while (next < routes.length && !fatal) {
+      const { origin, destination, row, col } = routes[next++];
+      if (origin.iata === destination.iata) {
+        emit({ type: "quote", row, col, quote: null });
+        continue;
+      }
+      try {
+        const quote = await provider.getQuote({
+          origin,
+          destination,
+          month: request.month,
+          trip: request.trip,
+          currency: CURRENCY,
+        });
+        emit({ type: "quote", row, col, quote });
+      } catch (error) {
+        // Une clé refusée ou un quota dépassé touche toutes les liaisons : inutile de continuer.
+        if (error instanceof ProviderError && error.code !== "unavailable") {
+          fatal = error;
+          return;
+        }
+        failedRoutes++;
+        emit({ type: "quote", row, col, quote: null });
+      }
+    }
   };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, routes.length) }, worker));
+
+  const failure: ProviderError | null =
+    fatal ??
+    (routes.length > 0 && failedRoutes === routes.length
+      ? new ProviderError("unavailable", "Aucune liaison n'a pu être interrogée.")
+      : null);
+  if (failure) {
+    emit({ type: "error", code: `provider_${failure.code}`, message: failure.message });
+    return;
+  }
+  emit({ type: "done", failedRoutes });
 }

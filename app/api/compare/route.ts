@@ -1,14 +1,8 @@
 import { hasCountry } from "@/lib/airports";
-import { compare } from "@/lib/compare";
-import { ProviderError } from "@/lib/providers/types";
-import type { ApiError, CompareRequest } from "@/lib/types";
+import { runComparison } from "@/lib/compare";
+import type { ApiError, CompareEvent, CompareRequest } from "@/lib/types";
 
 const RADII = [100, 200, 300, 500];
-
-function fail(status: number, code: string, message: string, details?: string) {
-  const body: ApiError = { error: { code, message, details } };
-  return Response.json(body, { status });
-}
 
 function parse(body: unknown): CompareRequest | null {
   if (typeof body !== "object" || body === null) return null;
@@ -22,20 +16,43 @@ function parse(body: unknown): CompareRequest | null {
   return { lat, lon, country, month, trip, radiusKm };
 }
 
+/** Répond par un flux : une ligne JSON par événement (plan, prix, fin ou erreur). */
 export async function POST(request: Request) {
   const input = parse(await request.json().catch(() => null));
   if (!input) {
-    return fail(400, "invalid_request", "Les paramètres de la recherche sont incomplets.");
+    const body: ApiError = {
+      error: { code: "invalid_request", message: "Les paramètres de la recherche sont incomplets." },
+    };
+    return Response.json(body, { status: 400 });
   }
 
-  try {
-    return Response.json(await compare(input));
-  } catch (error) {
-    if (error instanceof ProviderError) {
-      const status = error.code === "rate_limit" ? 429 : 502;
-      return fail(status, `provider_${error.code}`, error.message, error.message);
-    }
-    console.error(error);
-    return fail(500, "internal", "La comparaison a échoué.", String(error));
-  }
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let open = true;
+      const emit = (event: CompareEvent) => {
+        if (!open) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          open = false; // Le navigateur a annulé la recherche.
+        }
+      };
+      try {
+        await runComparison(input, emit);
+      } catch (error) {
+        console.error(error);
+        emit({ type: "error", code: "internal", message: String(error) });
+      }
+      if (open) controller.close();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/x-ndjson; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Accel-Buffering": "no",
+    },
+  });
 }

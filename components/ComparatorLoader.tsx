@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 // navigateur : il n'est rendu que côté client.
 const Comparator = dynamic(() => import("./Comparator"), {
   ssr: false,
-  loading: () => <div className="card params params-placeholder" aria-hidden />,
+  loading: () => <div className="card search search-placeholder" aria-hidden />,
 });
 
 export function ComparatorLoader({ countries }: { countries: string[] }) {

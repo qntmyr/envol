@@ -51,7 +51,9 @@ export function Combobox<T>({
         return;
       }
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActive((activeIndex + step + options.length) % options.length);
+      const nextIndex = (activeIndex + step + options.length) % options.length;
+      setActive(nextIndex);
+      document.getElementById(`${id}-option-${nextIndex}`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && expanded) {
       event.preventDefault();
       select(options[activeIndex]);
@@ -62,68 +64,71 @@ export function Combobox<T>({
   };
 
   return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <div className="combo">
-        <div className="combo-row">
-          <input
-            id={id}
-            ref={inputRef}
-            className="input"
-            type="text"
-            role="combobox"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={placeholder}
-            value={text}
-            aria-expanded={expanded}
-            aria-controls={`${id}-list`}
-            aria-autocomplete="list"
-            aria-activedescendant={expanded ? `${id}-option-${activeIndex}` : undefined}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${id}-error` : undefined}
-            onChange={(event) => {
-              onTextChange(event.target.value);
-              setOpen(true);
-              setActive(0);
-            }}
-            onFocus={(event) => {
-              event.target.select();
-              setOpen(true);
-            }}
-            onBlur={() => {
-              setOpen(false);
-              onBlur?.();
-            }}
-            onKeyDown={onKeyDown}
-          />
-          {trailing}
-        </div>
-        {expanded && (
-          <ul className="combo-list" id={`${id}-list`} role="listbox" aria-label={label}>
-            {options.map((option, index) => (
-              <li
-                key={getKey(option)}
-                id={`${id}-option-${index}`}
-                role="option"
-                aria-selected={index === activeIndex}
-                className="combo-option"
-                // Empêche le champ de perdre le focus avant le clic.
-                onPointerDown={(event) => event.preventDefault()}
-                onPointerMove={() => setActive(index)}
-                onClick={() => select(option)}
-              >
-                {renderOption(option)}
-              </li>
-            ))}
-          </ul>
+    <div className="cell combo" data-invalid={error ? true : undefined}>
+      <div className="cell-main">
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          ref={inputRef}
+          className="cell-input"
+          type="text"
+          role="combobox"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={placeholder}
+          value={text}
+          aria-expanded={expanded}
+          aria-controls={`${id}-list`}
+          aria-autocomplete="list"
+          aria-activedescendant={expanded ? `${id}-option-${activeIndex}` : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          onChange={(event) => {
+            onTextChange(event.target.value);
+            setOpen(true);
+            setActive(0);
+          }}
+          onFocus={(event) => {
+            event.target.select();
+            setOpen(true);
+          }}
+          onBlur={() => {
+            setOpen(false);
+            onBlur?.();
+          }}
+          onKeyDown={onKeyDown}
+        />
+        {error && (
+          <p className="field-error" id={`${id}-error`}>
+            {error}
+          </p>
         )}
       </div>
-      {error && (
-        <p className="field-error" id={`${id}-error`}>
-          {error}
-        </p>
-      )}
+      {trailing}
+      {/* Toujours présente dans la page pour pouvoir s'estomper à la fermeture. */}
+      <ul
+        className="combo-list"
+        id={`${id}-list`}
+        role="listbox"
+        aria-label={label}
+        data-open={expanded}
+      >
+        {options.map((option, index) => (
+          <li
+            key={getKey(option)}
+            id={`${id}-option-${index}`}
+            role="option"
+            aria-selected={index === activeIndex}
+            className="combo-option"
+            // Empêche le champ de perdre le focus avant le clic.
+            onPointerDown={(event) => event.preventDefault()}
+            onPointerMove={() => setActive(index)}
+            onClick={() => select(option)}
+          >
+            {renderOption(option)}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

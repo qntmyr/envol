@@ -6,7 +6,10 @@ affiche :
 
 - le **meilleur aéroport de départ en moyenne** (sur toutes les arrivées) ;
 - le **meilleur aéroport d'arrivée en moyenne** (sur tous les départs) ;
-- la combinaison la moins chère, la grille complète des prix et la liste triée.
+- la combinaison la moins chère, le classement des aéroports, la grille complète
+  des prix et la liste triée.
+
+Les prix arrivent un par un : la grille se remplit au fil de la recherche.
 
 ## Lancer le site
 

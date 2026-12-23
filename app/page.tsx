@@ -7,6 +7,9 @@ export default function Home() {
 
   return (
     <div className="app">
+      <a className="skip-link" href="#contenu">
+        Aller au contenu
+      </a>
       <header className="topbar">
         <div className="topbar-inner">
           <Plane size={18} aria-hidden />
@@ -14,12 +17,12 @@ export default function Home() {
         </div>
       </header>
 
-      <main className="page">
+      <main className="page" id="contenu">
         <div className="page-head">
-          <h1>Trouver le meilleur aéroport</h1>
+          <h1>Trouvez le meilleur aéroport pour partir</h1>
           <p>
-            Comparez jusqu&apos;à 5 aéroports de départ autour de vous et 5 aéroports d&apos;arrivée dans le
-            pays choisi, classés par prix moyen.
+            Envol compare jusqu&apos;à 5 aéroports de départ autour de vous et 5 aéroports d&apos;arrivée
+            dans le pays choisi, puis les classe par prix moyen.
           </p>
         </div>
         <ComparatorLoader countries={countries} />

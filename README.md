@@ -11,6 +11,10 @@ affiche :
 
 Les prix arrivent un par un : la grille se remplit au fil de la recherche.
 
+Un filtre « Escales » limite les vols comparés : sans escale, 1 ou moins, ou
+tout. Le site existe en français (`/`) et en anglais (`/en`) ; tous les textes
+sont dans `lib/i18n.ts`.
+
 Le style (papier quadrillé, aplats de couleur, annotations manuscrites) et ses
 règles sont décrits dans `.ux-profile.md`.
 

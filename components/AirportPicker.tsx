@@ -4,14 +4,16 @@ import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AirportInfo } from "@/lib/types";
 import { Combobox } from "./Combobox";
+import { useLocale } from "./LocaleContext";
 
 export const MAX_AIRPORTS = 5;
 
 type Props = {
   /** Couleur du côté : bleu ciel pour les départs, vert sauge pour les arrivées. */
   tone: "departure" | "arrival";
-  /** « de départ » ou « d'arrivée » : complète les libellés. */
-  side: string;
+  title: string;
+  /** Libellé du champ d'ajout. */
+  addLabel: string;
   airports: AirportInfo[];
   /** Vrai dès que la liste a été modifiée à la main. */
   custom: boolean;
@@ -31,7 +33,8 @@ type Props = {
 /** Liste modifiable des aéroports comparés d'un côté du trajet (5 au plus). */
 export function AirportPicker({
   tone,
-  side,
+  title,
+  addLabel,
   airports,
   custom,
   ready,
@@ -43,6 +46,7 @@ export function AirportPicker({
   onRemove,
   onReset,
 }: Props) {
+  const { t } = useLocale();
   const [text, setText] = useState("");
   const [options, setOptions] = useState<AirportInfo[]>([]);
   const full = airports.length >= MAX_AIRPORTS;
@@ -74,13 +78,13 @@ export function AirportPicker({
   return (
     <div className="picker" data-tone={tone}>
       <div className="picker-head">
-        <span className="picker-title">Aéroports {side}</span>
+        <span className="picker-title">{title}</span>
         <span className="picker-count">
           {airports.length} / {MAX_AIRPORTS}
         </span>
         {custom && onReset && (
           <button type="button" className="link-button" onClick={onReset}>
-            Rétablir la sélection automatique
+            {t.picker.reset}
           </button>
         )}
       </div>
@@ -95,7 +99,7 @@ export function AirportPicker({
                 type="button"
                 className="chip"
                 onClick={() => onRemove(airport.iata)}
-                aria-label={`Retirer ${airport.iata} ${airport.city}`}
+                aria-label={t.picker.remove(airport.iata, airport.city)}
                 title={airport.name}
               >
                 <span className="iata">{airport.iata}</span>
@@ -113,14 +117,12 @@ export function AirportPicker({
       {error && <p className="field-error">{error}</p>}
 
       {!ready ? null : full ? (
-        <p className="picker-full">
-          Maximum de {MAX_AIRPORTS} atteint. Retirez un aéroport pour en ajouter un autre.
-        </p>
+        <p className="picker-full">{t.picker.full(MAX_AIRPORTS)}</p>
       ) : (
         <Combobox
           variant="field"
-          label={`Ajouter un aéroport ${side}`}
-          placeholder="CDG ou Paris"
+          label={addLabel}
+          placeholder={t.picker.addExample}
           text={text}
           options={available}
           getKey={(option) => option.iata}

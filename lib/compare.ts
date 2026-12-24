@@ -1,7 +1,7 @@
 import { arrivalAirports, departureAirports, getAirport, withDistance } from "./airports";
 import { getProvider } from "./providers";
 import { ProviderError } from "./providers/types";
-import type { AirportInfo, CompareEvent, CompareRequest } from "./types";
+import { maxStops, type AirportInfo, type CompareEvent, type CompareRequest } from "./types";
 
 const CURRENCY = "EUR";
 const CONCURRENCY = 6;
@@ -34,6 +34,7 @@ export async function runComparison(
     currency: CURRENCY,
     month: request.month,
     trip: request.trip,
+    stops: request.stops,
     country: request.country,
     radiusKm: request.radiusKm,
     radiusExpanded: expanded,
@@ -61,6 +62,7 @@ export async function runComparison(
           destination,
           month: request.month,
           trip: request.trip,
+          maxStops: maxStops(request.stops),
           currency: CURRENCY,
         });
         emit({ type: "quote", row, col, quote });

@@ -1,5 +1,11 @@
 export type TripType = "rt" | "ow";
 
+/** Nombre maximal d'escales accepté par trajet : aucune, une au plus, ou sans limite. */
+export type StopsFilter = "direct" | "one" | "any";
+
+export const maxStops = (filter: StopsFilter): number | null =>
+  filter === "direct" ? 0 : filter === "one" ? 1 : null;
+
 export type AirportInfo = {
   iata: string;
   name: string;
@@ -27,6 +33,7 @@ export type CompareRequest = {
   country: string;
   month: string;
   trip: TripType;
+  stops: StopsFilter;
   radiusKm: number;
   /** Codes des aéroports choisis (5 au plus de chaque côté). Absents : sélection automatique. */
   origins?: string[];
@@ -39,6 +46,7 @@ export type ComparePlan = {
   currency: string;
   month: string;
   trip: TripType;
+  stops: StopsFilter;
   country: string;
   radiusKm: number;
   /** Vrai si aucun aéroport n'était dans le rayon et qu'on a pris les plus proches. */

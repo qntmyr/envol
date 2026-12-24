@@ -6,18 +6,19 @@ const RADII = [100, 200, 300, 500];
 
 function parse(body: unknown): CompareRequest | null {
   if (typeof body !== "object" || body === null) return null;
-  const { lat, lon, country, month, trip, radiusKm } = body as Record<string, unknown>;
+  const { lat, lon, country, month, trip, radiusKm, stops = "any" } = body as Record<string, unknown>;
   if (typeof lat !== "number" || Math.abs(lat) > 90) return null;
   if (typeof lon !== "number" || Math.abs(lon) > 180) return null;
   if (typeof country !== "string" || !hasCountry(country)) return null;
   if (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return null;
   if (trip !== "rt" && trip !== "ow") return null;
+  if (stops !== "direct" && stops !== "one" && stops !== "any") return null;
   if (typeof radiusKm !== "number" || !RADII.includes(radiusKm)) return null;
   const { origins: rawOrigins, destinations: rawDestinations } = body as Record<string, unknown>;
   const origins = parseCodes(rawOrigins);
   const destinations = parseCodes(rawDestinations);
   if (origins === null || destinations === null) return null;
-  return { lat, lon, country, month, trip, radiusKm, origins, destinations };
+  return { lat, lon, country, month, trip, stops, radiusKm, origins, destinations };
 }
 
 /** undefined si absent, null si invalide : 1 à 5 codes d'aéroports connus, sans doublon. */

@@ -6,6 +6,8 @@ export type QuoteQuery = {
   /** AAAA-MM */
   month: string;
   trip: TripType;
+  /** Nombre maximal d'escales par trajet, ou null sans limite. */
+  maxStops: number | null;
   currency: string;
 };
 

@@ -2,8 +2,8 @@
 
 import { LoaderCircle, LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { capitalize, countryName, formatMonth, upcomingMonths } from "@/lib/format";
 import { distanceKm } from "@/lib/geo";
+import { capitalize, upcomingMonths, type Format, type Messages } from "@/lib/i18n";
 import { normalize } from "@/lib/text";
 import type {
   AirportInfo,
@@ -12,21 +12,26 @@ import type {
   ComparePlan,
   PlaceResult,
   Quote,
+  StopsFilter,
   TripType,
 } from "@/lib/types";
 import { AirportPicker, MAX_AIRPORTS } from "./AirportPicker";
 import { Combobox } from "./Combobox";
+import { useLocale } from "./LocaleContext";
+import { Segmented } from "./Segmented";
 import { EmptyState, ErrorState, Results, ResultsSkeleton } from "./Results";
 import { Tooltip } from "./Tooltip";
 
 type Country = { code: string; name: string; key: string };
-type Place = PlaceResult & { label: string };
+/** `geo` : position de l'appareil (le nom est alors la ville la plus proche, s'il y en a une). */
+type Place = PlaceResult & { geo?: boolean };
 
 type Draft = {
   place: Place | null;
   country: string | null;
   month: string;
   trip: TripType;
+  stops: StopsFilter;
   radiusKm: number;
   /** Aéroports comparés, et s'ils ont été modifiés à la main. */
   departures: AirportInfo[];
@@ -40,6 +45,7 @@ type RunParams = {
   country: Country;
   month: string;
   trip: TripType;
+  stops: StopsFilter;
   radiusKm: number;
   origins: AirportInfo[];
   destinations: AirportInfo[];
@@ -65,12 +71,17 @@ type Search =
 const STORAGE_KEY = "envol:recherche:v2";
 const RADII = [100, 200, 300, 500];
 const DEFAULT_RADIUS = 300;
+const STOPS: StopsFilter[] = ["direct", "one", "any"];
 const EXAMPLE: { place: Place; country: string } = {
-  place: { name: "Paris", country: "FR", lat: 48.853, lon: 2.349, label: "Paris, France" },
+  place: { name: "Paris", country: "FR", lat: 48.853, lon: 2.349 },
   country: "JP",
 };
 
-const placeLabel = (place: PlaceResult) => `${place.name}, ${countryName(place.country)}`;
+/** Texte affiché dans le champ pour un lieu, dans la langue de la page. */
+function placeLabel(place: Place, t: Messages, f: Format): string {
+  if (place.geo) return place.name ? t.form.myPositionNear(place.name) : t.form.myPosition;
+  return `${place.name}, ${f.country(place.country)}`;
+}
 
 function loadDraft(months: string[]): Draft {
   const fallback: Draft = {
@@ -78,6 +89,7 @@ function loadDraft(months: string[]): Draft {
     country: null,
     month: months[1],
     trip: "rt",
+    stops: "any",
     radiusKm: DEFAULT_RADIUS,
     departures: [],
     departuresCustom: false,
@@ -94,6 +106,7 @@ function loadDraft(months: string[]): Draft {
       country: saved.country ?? null,
       month: saved.month && months.includes(saved.month) ? saved.month : fallback.month,
       trip: saved.trip === "ow" ? "ow" : "rt",
+      stops: STOPS.includes(saved.stops as StopsFilter) ? (saved.stops as StopsFilter) : "any",
       radiusKm: RADII.includes(saved.radiusKm ?? 0) ? saved.radiusKm! : DEFAULT_RADIUS,
       departures: saved.place ? list(saved.departures) : [],
       departuresCustom: Boolean(saved.place && saved.departuresCustom),
@@ -105,34 +118,30 @@ function loadDraft(months: string[]): Draft {
   }
 }
 
-function errorMessage(code: string | undefined): string {
-  switch (code) {
-    case "provider_auth":
-      return "Le fournisseur de prix a refusé la clé d'API, donc aucun tarif n'a pu être lu. Vérifiez la variable TRAVELPAYOUTS_TOKEN, puis relancez la comparaison.";
-    case "provider_rate_limit":
-      return "Le fournisseur de prix limite le nombre de recherches par minute. Patientez une minute, puis relancez la comparaison.";
-    default:
-      return "Les prix n'ont pas pu être récupérés. Vos paramètres sont conservés : relancez la comparaison dans un instant.";
-  }
+function errorMessage(code: string | undefined, t: Messages): string {
+  if (code === "provider_auth") return t.errors.auth;
+  if (code === "provider_rate_limit") return t.errors.rateLimit;
+  return t.errors.generic;
 }
 
 export default function Comparator({ countries: countryCodes }: { countries: string[] }) {
+  const { t, f } = useLocale();
   const months = useMemo(() => upcomingMonths(), []);
   const countries = useMemo<Country[]>(
     () =>
       countryCodes
         .map((code) => {
-          const name = countryName(code);
+          const name = f.country(code);
           return { code, name, key: normalize(name) };
         })
-        .sort((a, b) => a.name.localeCompare(b.name, "fr")),
-    [countryCodes],
+        .sort((a, b) => a.name.localeCompare(b.name, f.collator)),
+    [countryCodes, f],
   );
   const countryByCode = useMemo(() => new Map(countries.map((c) => [c.code, c])), [countries]);
 
   const [initial] = useState(() => loadDraft(months));
   const [place, setPlace] = useState<Place | null>(initial.place);
-  const [placeText, setPlaceText] = useState(initial.place?.label ?? "");
+  const [placeText, setPlaceText] = useState(initial.place ? placeLabel(initial.place, t, f) : "");
   const [placeOptions, setPlaceOptions] = useState<PlaceResult[]>([]);
   const [placeError, setPlaceError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -145,6 +154,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
   const [month, setMonth] = useState(initial.month);
   const [trip, setTrip] = useState<TripType>(initial.trip);
+  const [stops, setStops] = useState<StopsFilter>(initial.stops);
   const [radiusKm, setRadiusKm] = useState(initial.radiusKm);
   const [search, setSearch] = useState<Search>({ status: "idle" });
 
@@ -176,6 +186,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
       country: country?.code ?? null,
       month,
       trip,
+      stops,
       radiusKm,
       departures,
       departuresCustom,
@@ -187,7 +198,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     } catch {
       // Stockage indisponible (navigation privée) : on continue sans brouillon.
     }
-  }, [place, country, month, trip, radiusKm, departures, departuresCustom, arrivals, arrivalsCustom]);
+  }, [place, country, month, trip, stops, radiusKm, departures, departuresCustom, arrivals, arrivalsCustom]);
 
   // Suggestions de villes pendant la saisie.
   useEffect(() => {
@@ -268,10 +279,9 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     return pending;
   };
 
-  const selectPlace = (result: PlaceResult, label = placeLabel(result)) => {
-    const selected = { ...result, label };
+  const selectPlace = (selected: Place) => {
     setPlace(selected);
-    setPlaceText(label);
+    setPlaceText(placeLabel(selected, t, f));
     setPlaceOptions([]);
     setPlaceError(null);
     void suggestDepartures(selected, radiusKm);
@@ -299,7 +309,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
   const locate = () => {
     if (!("geolocation" in navigator)) {
-      setPlaceError("La localisation n'est pas disponible dans ce navigateur. Saisissez une ville.");
+      setPlaceError(t.errors.geoUnavailable);
       return;
     }
     setLocating(true);
@@ -315,14 +325,11 @@ export default function Comparator({ countries: countryCodes }: { countries: str
         } catch {
           // Le nom de la ville est un confort : la position suffit pour chercher.
         }
-        selectPlace(
-          { name: nearest?.name ?? "Ma position", country: nearest?.country ?? "", lat, lon },
-          nearest ? `Ma position (près de ${nearest.name})` : "Ma position",
-        );
+        selectPlace({ name: nearest?.name ?? "", country: nearest?.country ?? "", lat, lon, geo: true });
         setLocating(false);
       },
       () => {
-        setPlaceError("La localisation n'a pas abouti. Saisissez une ville pour continuer.");
+        setPlaceError(t.errors.geoFailed);
         setLocating(false);
       },
       { timeout: 10_000, maximumAge: 600_000 },
@@ -333,13 +340,16 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
-    const context: SearchContext = { placeName: params.place.name, countryLabel: params.country.name };
+    const context: SearchContext = {
+      placeName: params.place.geo ? t.form.myPosition : params.place.name,
+      countryLabel: params.country.name,
+    };
     setSearch({ status: "connecting" });
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     resultsRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
 
     const fail = (code: string | undefined, details: string) =>
-      setSearch({ status: "error", message: errorMessage(code), details });
+      setSearch({ status: "error", message: errorMessage(code, t), details });
 
     // Chaque ligne du flux met à jour l'écran : le plan d'abord, puis un prix à la fois.
     const apply = (event: CompareEvent) => {
@@ -377,6 +387,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
           country: params.country.code,
           month: params.month,
           trip: params.trip,
+          stops: params.stops,
           radiusKm: params.radiusKm,
           origins: params.origins.map((airport) => airport.iata),
           destinations: params.destinations.map((airport) => airport.iata),
@@ -403,7 +414,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
       // Flux coupé avant la fin : on le dit plutôt que de laisser des cases en attente.
       setSearch((current) =>
         current.status === "running" || current.status === "connecting"
-          ? { status: "error", message: errorMessage(undefined), details: "Flux interrompu avant la fin" }
+          ? { status: "error", message: errorMessage(undefined, t), details: "Flux interrompu avant la fin" }
           : current,
       );
     } catch (error) {
@@ -417,7 +428,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     if (place) return place;
     const query = placeText.trim();
     if (!query) {
-      setPlaceError("Indiquez votre lieu de départ, par exemple Lyon.");
+      setPlaceError(t.errors.placeRequired);
       return null;
     }
     try {
@@ -427,14 +438,14 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     } catch {
       // Traité comme une ville introuvable ci-dessous.
     }
-    setPlaceError(`Aucune ville trouvée pour « ${query} ». Essayez une ville voisine plus grande.`);
+    setPlaceError(t.errors.placeNotFound(query));
     return null;
   }
 
   function resolveCountry(): Country | null {
     if (country) return country;
     if (!countryText.trim()) {
-      setCountryError("Choisissez le pays d'arrivée.");
+      setCountryError(t.errors.countryRequired);
       return null;
     }
     const [first] = countryOptions;
@@ -442,7 +453,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
       selectCountry(first);
       return first;
     }
-    setCountryError(`Aucun pays ne correspond à « ${countryText.trim()} ». Choisissez-en un dans la liste.`);
+    setCountryError(t.errors.countryNotFound(countryText.trim()));
     return null;
   }
 
@@ -458,22 +469,24 @@ export default function Comparator({ countries: countryCodes }: { countries: str
     await Promise.all([departuresPending.current, arrivalsPending.current]);
     const origins = departuresRef.current;
     const destinations = arrivalsRef.current;
-    if (origins.length === 0) setDeparturesError("Ajoutez au moins un aéroport de départ pour comparer.");
-    if (destinations.length === 0) setArrivalsError("Ajoutez au moins un aéroport d'arrivée pour comparer.");
+    if (origins.length === 0) setDeparturesError(t.errors.departuresEmpty);
+    if (destinations.length === 0) setArrivalsError(t.errors.arrivalsEmpty);
     if (origins.length === 0 || destinations.length === 0) return;
 
-    run({ place: resolvedPlace, country: resolvedCountry, month, trip, radiusKm, origins, destinations });
+    run({ place: resolvedPlace, country: resolvedCountry, month, trip, stops, radiusKm, origins, destinations });
   };
 
-  const rerun = (changes: { month?: string; trip?: TripType } = {}) => {
+  const rerun = (changes: { month?: string; trip?: TripType; stops?: StopsFilter } = {}) => {
     if (!place || !country) return;
     if (changes.month) setMonth(changes.month);
     if (changes.trip) setTrip(changes.trip);
+    if (changes.stops) setStops(changes.stops);
     run({
       place,
       country,
       month,
       trip,
+      stops,
       radiusKm,
       origins: departuresRef.current,
       destinations: arrivalsRef.current,
@@ -484,7 +497,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
   const runExample = async () => {
     const exampleCountry = countryByCode.get(EXAMPLE.country);
     if (!exampleCountry) return;
-    selectPlace(EXAMPLE.place, EXAMPLE.place.label);
+    selectPlace(EXAMPLE.place);
     selectCountry(exampleCountry);
     await Promise.all([departuresPending.current, arrivalsPending.current]);
     run({
@@ -492,6 +505,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
       country: exampleCountry,
       month,
       trip,
+      stops,
       radiusKm,
       origins: departuresRef.current,
       destinations: arrivalsRef.current,
@@ -517,11 +531,11 @@ export default function Comparator({ countries: countryCodes }: { countries: str
 
   return (
     <>
-      <form className="card search" onSubmit={onSubmit} noValidate>
+      <form id="recherche" className="card search" onSubmit={onSubmit} noValidate>
         <div className="search-bar">
           <Combobox
-            label="Lieu de départ"
-            placeholder="Lyon"
+            label={t.form.place}
+            placeholder={t.form.placeExample}
             text={placeText}
             inputRef={placeInput}
             options={place ? [] : placeOptions}
@@ -529,7 +543,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
             renderOption={(option) => (
               <>
                 <span>{option.name}</span>
-                <span className="muted">{countryName(option.country)}</span>
+                <span className="muted">{f.country(option.country)}</span>
               </>
             )}
             onTextChange={(text) => {
@@ -544,23 +558,24 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               setRadiusExpanded(false);
             }}
             onSelect={(option) => selectPlace(option)}
-            onBlur={() => {
-              if (place) return;
-              if (!placeText.trim()) setPlaceError("Indiquez votre lieu de départ, par exemple Lyon.");
+            onBlur={(toSubmit) => {
+              // Afficher l'erreur ici déplacerait le bouton sous le doigt : l'envoi la signalera.
+              if (place || toSubmit) return;
+              if (!placeText.trim()) setPlaceError(t.errors.placeRequired);
               else if (placeOptions[0]) selectPlace(placeOptions[0]);
             }}
             error={placeError}
             trailing={
-              <Tooltip label="Utiliser ma position">
-                <button type="button" className="icon-button" onClick={locate} aria-label="Utiliser ma position">
+              <Tooltip label={t.form.locate}>
+                <button type="button" className="icon-button" onClick={locate} aria-label={t.form.locate}>
                   {locating ? <LoaderCircle className="spin" size={18} /> : <LocateFixed size={18} />}
                 </button>
               </Tooltip>
             }
           />
           <Combobox
-            label="Pays d'arrivée"
-            placeholder="Japon"
+            label={t.form.country}
+            placeholder={t.form.countryExample}
             text={countryText}
             inputRef={countryInput}
             options={countryOptions}
@@ -575,56 +590,52 @@ export default function Comparator({ countries: countryCodes }: { countries: str
               applyArrivals([], false);
             }}
             onSelect={selectCountry}
-            onBlur={() => {
-              if (country) return;
-              if (!countryText.trim()) setCountryError("Choisissez le pays d'arrivée.");
+            onBlur={(toSubmit) => {
+              if (country || toSubmit) return;
+              if (!countryText.trim()) setCountryError(t.errors.countryRequired);
               else if (countryOptions[0]) selectCountry(countryOptions[0]);
-              else setCountryError(`Aucun pays ne correspond à « ${countryText.trim()} ». Choisissez-en un dans la liste.`);
+              else setCountryError(t.errors.countryNotFound(countryText.trim()));
             }}
             error={countryError}
           />
           <div className="cell">
             <div className="cell-main">
-              <label htmlFor="month">Mois de départ</label>
+              <label htmlFor="month">{t.form.month}</label>
               <select id="month" className="cell-input" value={month} onChange={(e) => setMonth(e.target.value)}>
                 {months.map((value) => (
                   <option key={value} value={value}>
-                    {capitalize(formatMonth(value))}
+                    {capitalize(f.month(value))}
                   </option>
                 ))}
               </select>
             </div>
           </div>
           <button type="submit" className="button primary search-submit" aria-busy={busy}>
-            <span>Comparer les prix</span>
+            <span>{t.form.submit}</span>
             {busy && <LoaderCircle className="spin" size={18} aria-hidden />}
           </button>
         </div>
 
         <div className="search-options">
-          <div className="option" role="radiogroup" aria-labelledby="trip-label">
-            <span id="trip-label" className="option-label">
-              Type de trajet
-            </span>
-            <div className="segmented" data-value={trip}>
-              {(["rt", "ow"] as const).map((value) => (
-                <label key={value} className="segment">
-                  <input
-                    type="radio"
-                    name="trip"
-                    value={value}
-                    checked={trip === value}
-                    onChange={() => setTrip(value)}
-                  />
-                  <span>{value === "rt" ? "Aller-retour" : "Aller simple"}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+          <Segmented
+            label={t.form.trip}
+            value={trip}
+            options={[
+              { value: "rt", label: t.form.roundTrip },
+              { value: "ow", label: t.form.oneWay },
+            ]}
+            onChange={setTrip}
+          />
+          <Segmented
+            label={t.form.stops}
+            value={stops}
+            options={STOPS.map((value) => ({ value, label: t.form.stopsOptions[value] }))}
+            onChange={setStops}
+          />
 
           <div className="option">
             <label htmlFor="radius" className="option-label">
-              Distance max. jusqu&apos;à l&apos;aéroport
+              {t.form.radius}
             </label>
             <select
               id="radius"
@@ -649,19 +660,16 @@ export default function Comparator({ countries: countryCodes }: { countries: str
         <div className="search-airports">
           <AirportPicker
             tone="departure"
-            side="de départ"
+            title={t.picker.departures}
+            addLabel={t.picker.addDeparture}
             airports={departures}
             custom={departuresCustom}
             ready={Boolean(place)}
             emptyHint={
-              place
-                ? "Aucun aéroport dans la liste. Ajoutez-en un ci-dessous."
-                : "Choisissez un lieu de départ : les aéroports proches apparaîtront ici."
+              place ? t.picker.empty : t.picker.needPlace
             }
             note={
-              radiusExpanded && !departuresCustom
-                ? `Aucun aéroport desservi à moins de ${radiusKm} km : les plus proches sont proposés.`
-                : null
+              radiusExpanded && !departuresCustom ? t.picker.radiusExpanded(radiusKm) : null
             }
             error={departuresError}
             showDistance
@@ -676,14 +684,13 @@ export default function Comparator({ countries: countryCodes }: { countries: str
           />
           <AirportPicker
             tone="arrival"
-            side="d'arrivée"
+            title={t.picker.arrivals}
+            addLabel={t.picker.addArrival}
             airports={arrivals}
             custom={arrivalsCustom}
             ready={Boolean(country)}
             emptyHint={
-              country
-                ? "Aucun aéroport dans la liste. Ajoutez-en un ci-dessous."
-                : "Choisissez un pays d'arrivée : ses principaux aéroports apparaîtront ici."
+              country ? t.picker.empty : t.picker.needCountry
             }
             error={arrivalsError}
             onAdd={addArrival}
@@ -713,6 +720,7 @@ export default function Comparator({ countries: countryCodes }: { countries: str
             context={search.context}
             onTryNextMonth={nextMonth ? () => rerun({ month: nextMonth }) : undefined}
             onTryOneWay={search.plan.trip === "rt" ? () => rerun({ trip: "ow" }) : undefined}
+            onTryAnyStops={search.plan.stops !== "any" ? () => rerun({ stops: "any" }) : undefined}
           />
         )}
       </section>

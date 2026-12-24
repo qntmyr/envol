@@ -180,7 +180,7 @@ a {
 }
 
 .nav {
-  max-width: 480px;
+  max-width: 520px;
   min-height: 52px;
   margin: 0 auto;
   padding: 0 var(--s-1) 0 var(--s-6);
@@ -199,7 +199,39 @@ a {
   letter-spacing: -0.03em;
 }
 
-.nav a {
+.nav-end {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* Choix de la langue : deux liens, celui de la page en cours est souligné */
+.lang {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lang a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control);
+  min-height: var(--control);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.lang a[aria-current] {
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.nav-cta {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
@@ -268,6 +300,7 @@ a {
 /* Cadre de recherche, avec ses quatre poignées comme un objet sélectionné */
 .search {
   position: relative;
+  scroll-margin-top: var(--s-6);
 }
 
 .search::before,
@@ -384,8 +417,9 @@ select.input option {
 }
 
 .search-submit {
-  align-self: center;
-  margin: 0 var(--s-4);
+  /* Calé en haut : un message d'erreur qui agrandit une cellule ne le déplace pas. */
+  align-self: flex-start;
+  margin: var(--s-3) var(--s-4);
   height: 52px;
   padding: 0 var(--s-8);
   font-size: 1rem;
@@ -706,7 +740,7 @@ select.input {
 .segmented {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(var(--count, 2), 1fr);
   height: var(--control);
   padding: 3px;
   border: 1px solid var(--rule-strong);
@@ -719,14 +753,11 @@ select.input {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc(50% - 3px);
+  width: calc((100% - 6px) / var(--count, 2));
   background: var(--ink);
   border-radius: var(--pill);
+  transform: translateX(calc(var(--index, 0) * 100%));
   transition: transform var(--motion-200) var(--ease-enter);
-}
-
-.segmented[data-value="ow"]::before {
-  transform: translateX(100%);
 }
 
 .segment {
@@ -1363,33 +1394,6 @@ th {
   color: var(--ink-3);
 }
 
-/* Comment ça marche */
-.method {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-6);
-  padding-top: var(--s-8);
-  border-top: 1px solid var(--rule-strong);
-  scroll-margin-top: var(--s-4);
-}
-
-.method-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--s-6) var(--s-8);
-}
-
-.method-grid > div {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-
-.method-grid p {
-  font-size: 0.875rem;
-  color: var(--ink-2);
-}
-
 /* Chargement — boucles fonctionnelles, exception de durée notée dans .ux-profile.md */
 .skeleton {
   background: var(--skeleton);
@@ -1466,8 +1470,7 @@ th {
   .search-bar,
   .search-airports,
   .answer,
-  .rankings,
-  .method-grid {
+  .rankings {
     grid-template-columns: 1fr;
   }
 

@@ -2,23 +2,12 @@
 
 import { ExternalLink, Info } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import {
-  bookingUrl,
-  formatDates,
-  formatMonth,
-  formatPrice,
-  formatStay,
-  formatTransfers,
-  tripLabel,
-} from "@/lib/format";
 import { computeGridStats, indexOfMin } from "@/lib/stats";
 import type { AirportInfo, ComparePlan, Quote } from "@/lib/types";
 import { Annotate } from "./Annotate";
 import type { QuoteGrid, SearchContext } from "./Comparator";
 import { CountUp } from "./CountUp";
-
-const plural = (count: number, singular: string, pluralForm = `${singular}s`) =>
-  `${count} ${count > 1 ? pluralForm : singular}`;
+import { useLocale } from "./LocaleContext";
 
 /** Décalage d'apparition des tuiles : 30 ms par diagonale, 200 ms au plus. */
 const stagger = (index: number) => `${Math.min(index * 30, 200)}ms`;
@@ -40,20 +29,18 @@ function tileColor(t: number): string {
 }
 
 export function EmptyState({ onRunExample }: { onRunExample: () => void }) {
+  const { t } = useLocale();
   return (
     <div className="state">
-      <h2>Rien à comparer pour l&apos;instant</h2>
-      <p>
-        Indiquez d&apos;où vous partez et le pays où vous allez. Les prix des 25 liaisons se poseront ici,
-        une case après l&apos;autre.
-      </p>
+      <h2>{t.states.emptyTitle}</h2>
+      <p>{t.states.emptyText}</p>
       <div className="preview" aria-hidden>
         {Array.from({ length: 25 }, (_, i) => (
           <span key={i} />
         ))}
       </div>
       <button type="button" className="button secondary" onClick={onRunExample}>
-        Essayer avec Paris → Japon
+        {t.states.tryExample}
       </button>
     </div>
   );
@@ -68,14 +55,15 @@ export function ErrorState({
   details: string;
   onRetry: () => void;
 }) {
+  const { t } = useLocale();
   const [copied, setCopied] = useState(false);
   return (
     <div className="state">
-      <h2>La comparaison n&apos;a pas abouti</h2>
+      <h2>{t.states.errorTitle}</h2>
       <p>{message}</p>
       <div className="state-actions">
         <button type="button" className="button primary" onClick={onRetry}>
-          Relancer la comparaison
+          {t.states.retry}
         </button>
         <button
           type="button"
@@ -85,7 +73,7 @@ export function ErrorState({
             setCopied(true);
           }}
         >
-          {copied ? "Détails copiés" : "Copier les détails de l'erreur"}
+          {copied ? t.states.copied : t.states.copyDetails}
         </button>
       </div>
     </div>
@@ -104,8 +92,9 @@ function AnswerSkeleton() {
 
 /** Affiché le court instant où la liste des aéroports n'est pas encore connue. */
 export function ResultsSkeleton() {
+  const { t } = useLocale();
   return (
-    <div className="results-body" role="status" aria-label="Comparaison des prix en cours">
+    <div className="results-body" role="status" aria-label={t.results.loading}>
       <div className="skeleton skeleton-line" style={{ width: "min(320px, 80%)" }} />
       <div className="answer">
         {[0, 1, 2].map((i) => (
@@ -152,6 +141,7 @@ type RankingProps = {
  * qu'une barre partant de zéro laisse voir l'écart.
  */
 function Ranking({ title, tone, airports, averages, pending, showDistance }: RankingProps) {
+  const { t, f } = useLocale();
   const known = averages.filter((v): v is number => v !== null);
   const lowest = Math.min(...known);
   const highest = Math.max(...known);
@@ -163,7 +153,7 @@ function Ranking({ title, tone, airports, averages, pending, showDistance }: Ran
     <div className="block" style={{ "--tone": tone } as CSSProperties}>
       <div>
         <h2>{title}</h2>
-        <p className="block-sub">La barre montre le surcoût par rapport au moins cher.</p>
+        <p className="block-sub">{t.results.rankSub}</p>
       </div>
       {pending ? (
         <ul className="rank-list" aria-hidden>
@@ -183,16 +173,18 @@ function Ranking({ title, tone, airports, averages, pending, showDistance }: Ran
                   <span className="rank-pos">{index + 1}</span>
                   <span className="rank-name">
                     <AirportName airport={airport} />
-                    {showDistance && <span className="rank-distance">à {airport.distanceKm} km</span>}
+                    {showDistance && airport.distanceKm !== undefined && (
+                      <span className="rank-distance">{t.results.away(airport.distanceKm)}</span>
+                    )}
                   </span>
                   {average === null ? (
-                    <span className="rank-delta">Aucun prix</span>
+                    <span className="rank-delta">{t.results.noPriceShort}</span>
                   ) : (
                     <>
                       <span className="rank-delta">
-                        {best ? "Le moins cher" : `+ ${formatPrice(average - lowest)}`}
+                        {best ? t.results.cheapest : `+ ${f.price(average - lowest)}`}
                       </span>
-                      <span className="rank-price">{formatPrice(average)}</span>
+                      <span className="rank-price">{f.price(average)}</span>
                     </>
                   )}
                 </div>
@@ -221,31 +213,52 @@ type Props = {
   context: SearchContext;
   onTryNextMonth?: () => void;
   onTryOneWay?: () => void;
+  /** Présent quand un filtre d'escales est actif : relance sans le filtre. */
+  onTryAnyStops?: () => void;
 };
 
-export function Results({ plan, quotes, received, pending, context, onTryNextMonth, onTryOneWay }: Props) {
+export function Results({
+  plan,
+  quotes,
+  received,
+  pending,
+  context,
+  onTryNextMonth,
+  onTryOneWay,
+  onTryAnyStops,
+}: Props) {
+  const { t, f } = useLocale();
   const { origins, destinations } = plan;
   const [hovered, setHovered] = useState<{ row: number; col: number } | null>(null);
   const stats = computeGridStats(quotes.map((row) => row.map((quote) => quote?.price ?? null)));
-  const summary = `${context.placeName} → ${context.countryLabel}, ${formatMonth(plan.month)}, ${tripLabel(plan.trip)}`;
+  const summary = [
+    `${context.placeName} → ${context.countryLabel}`,
+    f.month(plan.month),
+    f.trip(plan.trip),
+    f.stopsFilter(plan.stops),
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   if (!pending && stats.filled === 0) {
     return (
       <div className="state">
-        <h2>Aucun prix trouvé pour {formatMonth(plan.month)}</h2>
-        <p>
-          Les {plural(stats.total, "liaison")} testées entre {context.placeName} et {context.countryLabel}{" "}
-          n&apos;ont pas de tarif récent en {tripLabel(plan.trip)} ce mois-là.
-        </p>
+        <h2>{t.states.zeroTitle(f.month(plan.month))}</h2>
+        <p>{t.states.zeroText(stats.total, context.placeName, context.countryLabel, f.trip(plan.trip))}</p>
         <div className="state-actions">
+          {onTryAnyStops && (
+            <button type="button" className="button primary" onClick={onTryAnyStops}>
+              {t.states.tryAnyStops}
+            </button>
+          )}
           {onTryNextMonth && (
-            <button type="button" className="button primary" onClick={onTryNextMonth}>
-              Essayer le mois suivant
+            <button type="button" className={onTryAnyStops ? "button secondary" : "button primary"} onClick={onTryNextMonth}>
+              {t.states.tryNextMonth}
             </button>
           )}
           {onTryOneWay && (
             <button type="button" className="button secondary" onClick={onTryOneWay}>
-              Comparer en aller simple
+              {t.states.tryOneWay}
             </button>
           )}
         </div>
@@ -284,7 +297,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
   const showAirline = ranked.some((row) => row.quote.airline);
 
   const describe = (row: number, col: number, quote: Quote) =>
-    `${origins[row].iata} → ${destinations[col].iata} : ${formatPrice(quote.price)}, ${formatStay(quote)}, ${formatTransfers(quote.transfers).toLowerCase()}`;
+    `${origins[row].iata} → ${destinations[col].iata}: ${f.price(quote.price)}, ${f.stay(quote)}, ${f.transfers(quote.transfers).toLowerCase()}`;
   const focusCell = hovered ?? (pending ? null : best);
   const focusQuote = focusCell ? quotes[focusCell.row][focusCell.col] : null;
 
@@ -293,7 +306,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
       <div className="summary-row">
         <p className="summary">{summary}</p>
         <p className="progress-label" data-done={!pending}>
-          {received} liaisons sur {stats.total}
+          {t.results.progress(received, stats.total)}
         </p>
       </div>
       <div className="progress" data-done={!pending} aria-hidden>
@@ -302,21 +315,18 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
 
       {plan.provider.demo && (
         <Notice>
-          <strong>Prix simulés.</strong> Aucune clé d&apos;API n&apos;est configurée : les aéroports et le
-          classement fonctionnent, mais les montants ne sont pas de vrais tarifs.
+          <strong>{t.results.demoTitle}</strong> {t.results.demoText}
         </Notice>
       )}
       {plan.radiusExpanded && (
-        <Notice>
-          Aucun aéroport desservi à moins de {plan.radiusKm} km : les plus proches ont été utilisés.
-        </Notice>
+        <Notice>{t.results.radiusExpanded(plan.radiusKm)}</Notice>
       )}
 
       <div className="answer">
         <div className="answer-item" style={{ "--tone": "var(--sky)" } as CSSProperties}>
           <p className="answer-label">
             <span className="swatch" aria-hidden />
-            Le meilleur départ, en moyenne
+            {t.results.bestDeparture}
           </p>
           {pending || bestRow < 0 ? (
             <AnswerSkeleton />
@@ -330,12 +340,12 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
               </p>
               <p className="answer-fact">
                 <strong>
-                  <CountUp value={stats.rowAverages[bestRow]!} format={formatPrice} />
-                </strong>{" "}
-                en moyenne, à {origins[bestRow].distanceKm} km.
-                {rowSaving !== null && rowSaving >= 1 && (
-                  <> Soit {formatPrice(rowSaving)} de moins que les autres départs.</>
-                )}
+                  <CountUp value={stats.rowAverages[bestRow]!} format={f.price} />
+                </strong>
+                {origins[bestRow].distanceKm !== undefined
+                  ? t.results.averageAt(origins[bestRow].distanceKm!)
+                  : t.results.average}
+                {rowSaving !== null && rowSaving >= 1 && t.results.savingDepartures(f.price(rowSaving))}
               </p>
             </>
           )}
@@ -343,7 +353,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
         <div className="answer-item" style={{ "--tone": "var(--sage)" } as CSSProperties}>
           <p className="answer-label">
             <span className="swatch" aria-hidden />
-            La meilleure arrivée, en moyenne
+            {t.results.bestArrival}
           </p>
           {pending || bestCol < 0 ? (
             <AnswerSkeleton />
@@ -357,12 +367,10 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
               </p>
               <p className="answer-fact">
                 <strong>
-                  <CountUp value={stats.colAverages[bestCol]!} format={formatPrice} />
-                </strong>{" "}
-                en moyenne.
-                {colSaving !== null && colSaving >= 1 && (
-                  <> Soit {formatPrice(colSaving)} de moins que les autres arrivées.</>
-                )}
+                  <CountUp value={stats.colAverages[bestCol]!} format={f.price} />
+                </strong>
+                {t.results.average}
+                {colSaving !== null && colSaving >= 1 && t.results.savingArrivals(f.price(colSaving))}
               </p>
             </>
           )}
@@ -370,7 +378,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
         <div className="answer-item" style={{ "--tone": "var(--lime)" } as CSSProperties}>
           <p className="answer-label">
             <span className="swatch round" aria-hidden />
-            La liaison la moins chère
+            {t.results.cheapestRoute}
           </p>
           {pending || !best || !bestQuote ? (
             <AnswerSkeleton />
@@ -381,15 +389,15 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
               </p>
               <p className="answer-fact">
                 <strong>
-                  <CountUp value={best.price} format={formatPrice} />
+                  <CountUp value={best.price} format={f.price} />
                 </strong>
-                , {formatStay(bestQuote)}.{" "}
+                , {f.stay(bestQuote)}.{" "}
                 <a
-                  href={bookingUrl(origins[best.row].iata, destinations[best.col].iata, bestQuote)}
+                  href={f.bookingUrl(origins[best.row].iata, destinations[best.col].iata, bestQuote)}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Voir le vol
+                  {t.results.seeFlight}
                 </a>
               </p>
             </>
@@ -400,15 +408,13 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
       <div className="block">
         <div className="block-head">
           <div>
-            <h2>Les {stats.total} liaisons</h2>
-            <p className="block-sub">
-              Le prix le plus bas relevé sur le mois. Les départs sont en ligne, les arrivées en colonne.
-            </p>
+            <h2>{t.results.routesTitle(stats.total)}</h2>
+            <p className="block-sub">{t.results.routesSub}</p>
           </div>
           <div className="legend" aria-hidden>
-            <span>Moins cher</span>
+            <span>{t.results.cheaper}</span>
             <span className="legend-ramp" />
-            <span>Plus cher</span>
+            <span>{t.results.dearer}</span>
           </div>
         </div>
         <div className="table-scroll">
@@ -416,7 +422,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
             <thead>
               <tr>
                 <th scope="col" className="corner">
-                  Départ ↓ Arrivée →
+                  {t.results.corner}
                 </th>
                 {destinations.map((destination, j) => (
                   <th
@@ -429,7 +435,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
                   </th>
                 ))}
                 <th scope="col" className="avg-head">
-                  Moyenne
+                  {t.results.averageHead}
                 </th>
               </tr>
             </thead>
@@ -438,7 +444,9 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
                 <tr key={origin.iata}>
                   <th scope="row" title={origin.name} data-active={hovered?.row === i || undefined}>
                     <AirportName airport={origin} />
-                    <span className="airport-distance">à {origin.distanceKm} km</span>
+                    {origin.distanceKm !== undefined && (
+                      <span className="airport-distance">{t.results.away(origin.distanceKm)}</span>
+                    )}
                   </th>
                   {destinations.map((destination, j) => {
                     const quote = quotes[i][j];
@@ -451,20 +459,20 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
                     }
                     if (quote === null) {
                       return (
-                        <td key={destination.iata} title="Aucun prix trouvé">
+                        <td key={destination.iata} title={t.results.noPrice}>
                           <span className="tile-empty">—</span>
                         </td>
                       );
                     }
                     const isBest = !pending && best?.row === i && best.col === j;
-                    const price = formatPrice(quote.price);
+                    const price = f.price(quote.price);
                     return (
                       <td key={destination.iata}>
                         <a
                           className={isBest ? "tile tile-best" : "tile"}
                           data-pending={pending}
                           style={{ "--tile": tile(quote.price), "--delay": stagger(i + j) } as CSSProperties}
-                          href={bookingUrl(origin.iata, destination.iata, quote)}
+                          href={f.bookingUrl(origin.iata, destination.iata, quote)}
                           target="_blank"
                           rel="noreferrer"
                           aria-label={describe(i, j, quote)}
@@ -488,8 +496,8 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
                       <div className="skeleton skeleton-line" />
                     ) : (
                       <>
-                        {stats.rowAverages[i] === null ? "—" : formatPrice(stats.rowAverages[i]!)}
-                        {i === bestRow && <span className="avg-tag">meilleur départ</span>}
+                        {stats.rowAverages[i] === null ? "—" : f.price(stats.rowAverages[i]!)}
+                        {i === bestRow && <span className="avg-tag">{t.results.bestDepartureTag}</span>}
                       </>
                     )}
                   </td>
@@ -498,15 +506,15 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
             </tbody>
             <tfoot>
               <tr>
-                <th scope="row">Moyenne</th>
+                <th scope="row">{t.results.averageHead}</th>
                 {destinations.map((destination, j) => (
                   <td key={destination.iata} className={!pending && j === bestCol ? "avg avg-best" : "avg"}>
                     {pending ? (
                       <div className="skeleton skeleton-line" />
                     ) : (
                       <>
-                        {stats.colAverages[j] === null ? "—" : formatPrice(stats.colAverages[j]!)}
-                        {j === bestCol && <span className="avg-tag">meilleure arrivée</span>}
+                        {stats.colAverages[j] === null ? "—" : f.price(stats.colAverages[j]!)}
+                        {j === bestCol && <span className="avg-tag">{t.results.bestArrivalTag}</span>}
                       </>
                     )}
                   </td>
@@ -519,20 +527,20 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
         <p className="inspector">
           {focusCell && focusQuote ? (
             <>
-              <span className="inspector-label">{hovered ? "sous le curseur" : "la moins chère"}</span>
+              <span className="inspector-label">{hovered ? t.results.underCursor : t.results.cheapestTag}</span>
               {describe(focusCell.row, focusCell.col, focusQuote)}
             </>
           ) : pending ? (
-            `Recherche en cours : ${received} liaisons sur ${stats.total}.`
+            t.results.searching(received, stats.total)
           ) : (
-            "Survolez une case pour voir les dates et les escales."
+            t.results.hoverHint
           )}
         </p>
       </div>
 
       <div className="rankings">
         <Ranking
-          title="Les départs, du moins cher au plus cher"
+          title={t.results.rankDepartures}
           tone="var(--sky)"
           airports={origins}
           averages={stats.rowAverages}
@@ -540,7 +548,7 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
           showDistance
         />
         <Ranking
-          title="Les arrivées, du moins cher au plus cher"
+          title={t.results.rankArrivals}
           tone="var(--sage)"
           airports={destinations}
           averages={stats.colAverages}
@@ -549,32 +557,29 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
       </div>
 
       {!pending && stats.adjusted && (
-        <Notice>
-          Prix trouvés pour {stats.filled} liaisons sur {stats.total}. Les moyennes sont corrigées pour
-          rester comparables entre aéroports.
-        </Notice>
+        <Notice>{t.results.adjusted(stats.filled, stats.total)}</Notice>
       )}
 
       {!pending && (
         <div className="block">
           <div>
-            <h2>Toutes les liaisons, par prix</h2>
-            <p className="block-sub">{plural(ranked.length, "liaison")} avec un prix.</p>
+            <h2>{t.results.allRoutes}</h2>
+            <p className="block-sub">{t.results.withPrice(ranked.length)}</p>
           </div>
           <div className="card table-scroll">
             <table className="list">
               <thead>
                 <tr>
-                  <th scope="col">Départ</th>
-                  <th scope="col">Arrivée</th>
+                  <th scope="col">{t.results.colDeparture}</th>
+                  <th scope="col">{t.results.colArrival}</th>
                   <th scope="col" className="num">
-                    Prix
+                    {t.results.colPrice}
                   </th>
-                  <th scope="col">Dates</th>
-                  <th scope="col">Escales</th>
-                  {showAirline && <th scope="col">Compagnie</th>}
+                  <th scope="col">{t.results.colDates}</th>
+                  <th scope="col">{t.results.colStops}</th>
+                  {showAirline && <th scope="col">{t.results.colAirline}</th>}
                   <th scope="col">
-                    <span className="sr-only">Lien</span>
+                    <span className="sr-only">{t.results.colLink}</span>
                   </th>
                 </tr>
               </thead>
@@ -587,13 +592,13 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
                     <td>
                       <AirportName airport={destination} />
                     </td>
-                    <td className="num price">{formatPrice(quote.price)}</td>
-                    <td>{formatDates(quote)}</td>
-                    <td>{formatTransfers(quote.transfers)}</td>
+                    <td className="num price">{f.price(quote.price)}</td>
+                    <td>{f.dates(quote)}</td>
+                    <td>{f.transfers(quote.transfers)}</td>
                     {showAirline && <td>{quote.airline ?? "—"}</td>}
                     <td className="action">
-                      <a href={bookingUrl(origin.iata, destination.iata, quote)} target="_blank" rel="noreferrer">
-                        Voir le vol <ExternalLink size={14} aria-hidden />
+                      <a href={f.bookingUrl(origin.iata, destination.iata, quote)} target="_blank" rel="noreferrer">
+                        {t.results.seeFlight} <ExternalLink size={14} aria-hidden />
                       </a>
                     </td>
                   </tr>
@@ -606,8 +611,8 @@ export function Results({ plan, quotes, received, pending, context, onTryNextMon
 
       <p className="source">
         {plan.provider.demo
-          ? "Montants simulés à partir de la distance et de la taille des aéroports."
-          : `Prix : ${plan.provider.label}, relevés lors de recherches récentes. À confirmer au moment de réserver.`}
+          ? t.results.sourceDemo
+          : t.results.sourceLive(plan.provider.label)}
       </p>
     </div>
   );

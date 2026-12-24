@@ -12,7 +12,8 @@ type Props<T> = {
   getKey: (option: T) => string;
   renderOption: (option: T) => ReactNode;
   error?: string | null;
-  onBlur?: () => void;
+  /** `toSubmit` : le champ est quitté pour le bouton d'envoi, qui validera lui-même. */
+  onBlur?: (toSubmit: boolean) => void;
   /** « cell » : cellule de la barre de recherche. « field » : champ classique avec libellé au-dessus. */
   variant?: "cell" | "field";
   /** Contrôle affiché à droite du champ (ex. bouton de géolocalisation). */
@@ -95,9 +96,10 @@ export function Combobox<T>({
             event.target.select();
             setOpen(true);
           }}
-          onBlur={() => {
+          onBlur={(event) => {
             setOpen(false);
-            onBlur?.();
+            const next = event.relatedTarget;
+            onBlur?.(next instanceof HTMLButtonElement && next.type === "submit");
           }}
           onKeyDown={onKeyDown}
         />

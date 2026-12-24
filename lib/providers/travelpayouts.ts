@@ -19,6 +19,7 @@ type Ticket = {
   departure_at?: string;
   return_at?: string;
   transfers?: number;
+  return_transfers?: number;
   link?: string;
 };
 
@@ -69,8 +70,8 @@ export function createTravelpayoutsProvider(token: string): PriceProvider {
     id: "travelpayouts",
     label: "Travelpayouts (Aviasales)",
     demo: false,
-    async getQuote({ origin, destination, month, trip, currency }: QuoteQuery) {
-      const key = [origin.iata, destination.iata, month, trip, currency].join("|");
+    async getQuote({ origin, destination, month, trip, maxStops, currency }: QuoteQuery) {
+      const key = [origin.iata, destination.iata, month, trip, maxStops ?? "any", currency].join("|");
       const cached = cache.get(key);
       if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.quote;
 
@@ -84,8 +85,10 @@ export function createTravelpayoutsProvider(token: string): PriceProvider {
         market: origin.country.toLowerCase(),
         sorting: "price",
         unique: "false",
-        direct: "false",
-        limit: "30",
+        direct: maxStops === 0 ? "true" : "false",
+        // Avec « 1 escale au plus », les billets les moins chers peuvent tous en avoir
+        // davantage : on en demande plus pour trouver le premier qui convient.
+        limit: maxStops === 1 ? "200" : "30",
       });
       const tickets = await request(`${ENDPOINT}?${params}`, token);
 
@@ -97,7 +100,9 @@ export function createTravelpayoutsProvider(token: string): PriceProvider {
             t.price > 0 &&
             (!t.origin_airport || t.origin_airport === origin.iata) &&
             (!t.destination_airport || t.destination_airport === destination.iata) &&
-            (trip === "ow" || Boolean(t.return_at)),
+            (trip === "ow" || Boolean(t.return_at)) &&
+            (maxStops === null ||
+              ((t.transfers ?? 0) <= maxStops && (trip === "ow" || (t.return_transfers ?? 0) <= maxStops))),
         )
         .sort((a, b) => a.price - b.price)[0];
 
@@ -107,7 +112,11 @@ export function createTravelpayoutsProvider(token: string): PriceProvider {
             departDate: cheapest.departure_at?.slice(0, 10) ?? `${month}-01`,
             returnDate: trip === "rt" ? cheapest.return_at?.slice(0, 10) : undefined,
             airline: cheapest.airline,
-            transfers: cheapest.transfers,
+            // Aller-retour : on retient le trajet qui a le plus d'escales.
+            transfers:
+              cheapest.transfers === undefined
+                ? undefined
+                : Math.max(cheapest.transfers, trip === "rt" ? (cheapest.return_transfers ?? 0) : 0),
             link: cheapest.link ? `${BOOKING_BASE}${cheapest.link}` : undefined,
           }
         : null;

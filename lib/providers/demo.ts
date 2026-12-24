@@ -21,7 +21,7 @@ export const demoProvider: PriceProvider = {
   id: "demo",
   label: "Prix simulés",
   demo: true,
-  async getQuote({ origin, destination, month, trip }: QuoteQuery) {
+  async getQuote({ origin, destination, month, trip, maxStops }: QuoteQuery) {
     const pair = `${origin.iata}-${destination.iata}`;
     const small = Math.min(origin.routes, destination.routes) < 15;
     if (hash(`${pair}|${month}|gap`) < (small ? 0.3 : 0.04)) return null;
@@ -39,7 +39,19 @@ export const demoProvider: PriceProvider = {
       airportBias(destination.iata) *
       SEASON[monthIndex] *
       (0.93 + hash(`${pair}|${month}`) * 0.14);
-    const price = Math.round(trip === "rt" ? oneWay * 1.8 : oneWay);
+
+    // Escales du billet le moins cher, puis ce qu'il reste si le filtre l'écarte.
+    const cheapestStops = km > 6000 && small ? 2 : km > 6000 || small ? 1 : hash(`${pair}|stops`) < 0.6 ? 0 : 1;
+    const directExists = Math.min(origin.routes, destination.routes) >= 60 && km < 12_500;
+    let transfers = cheapestStops;
+    let premium = 1;
+    if (maxStops !== null && cheapestStops > maxStops) {
+      if (maxStops === 0 && !directExists) return null;
+      if (maxStops === 1 && small && km > 9000) return null;
+      transfers = maxStops;
+      premium = 1 + 0.14 * (cheapestStops - maxStops);
+    }
+    const price = Math.round((trip === "rt" ? oneWay * 1.8 : oneWay) * premium);
 
     const day = 1 + Math.floor(hash(`${pair}|${month}|day`) * 20);
     const depart = new Date(Date.UTC(Number(month.slice(0, 4)), monthIndex, day));
@@ -50,7 +62,7 @@ export const demoProvider: PriceProvider = {
       price,
       departDate: iso(depart),
       returnDate: trip === "rt" ? iso(back) : undefined,
-      transfers: km > 6000 || small ? 1 : hash(`${pair}|stops`) < 0.6 ? 0 : 1,
+      transfers,
     };
   },
 };
